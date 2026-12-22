@@ -83,6 +83,60 @@ _relay_mode = False
 _ra_count = 0
 
 
+def is_admin():
+    """当前进程是否具备管理员（Windows）/ root（Linux、macOS）权限。"""
+    if IS_WINDOWS:
+        try:
+            import ctypes
+            return bool(ctypes.windll.shell32.IsUserAnAdmin())
+        except Exception:
+            return True
+    try:
+        return os.geteuid() == 0
+    except AttributeError:
+        return True
+
+
+def _shell_execute_runas(exe, params, cwd):
+    """通过 UAC 以管理员身份启动进程；成功返回 True。"""
+    import ctypes
+    rc = ctypes.windll.shell32.ShellExecuteW(None, 'runas', exe, params,
+                                              cwd, 1)
+    return rc > 32
+
+
+def ensure_admin(skip_elevation=False):
+    """Windows 下非管理员时通过 UAC 自动重新以管理员身份启动自身。
+
+    返回 True  —— 已是管理员（或是非 Windows / 主动跳过提权）；
+    返回 None  —— 已在新弹出的管理员窗口中启动，当前进程应直接退出（exit 0）；
+    返回 False —— 用户取消了 UAC 提权或启动失败。
+    """
+    if not IS_WINDOWS:
+        return True
+    if is_admin():
+        return True
+    if skip_elevation or os.environ.get('PS5JAIL_ELEVATED') == '1':
+        return True
+    exe = sys.executable
+    if getattr(sys, 'frozen', False):
+        params = subprocess.list2cmdline(sys.argv[1:])
+    else:
+        params = subprocess.list2cmdline(
+            [os.path.abspath(sys.argv[0])] + sys.argv[1:])
+    print('  [*] 需要管理员权限，正在申请 UAC 提权（请在弹出的窗口点「是」）...',
+          flush=True)
+    os.environ['PS5JAIL_ELEVATED'] = '1'
+    try:
+        ok = _shell_execute_runas(exe, params, os.getcwd())
+    except Exception:
+        ok = False
+    if not ok:
+        os.environ.pop('PS5JAIL_ELEVATED', None)
+        return False
+    return None
+
+
 def vprint(*args, **kwargs):
     if VERBOSE:
         print(*args, **kwargs)

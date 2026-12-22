@@ -886,6 +886,19 @@ def daemon_loop(args):
 
 
 def main():
+    skip_elev = any(a in ('-h', '--help', '--list-ifaces', '--verify',
+                          '--autoload') for a in sys.argv[1:])
+    try:
+        import netenv
+        st = netenv.ensure_admin(skip_elevation=skip_elev)
+    except Exception:
+        st = True
+    if st is None:
+        return 0
+    if st is False:
+        print('  ! 需要管理员权限才能发送原始 ICMPv6 报文（UAC 已取消）。'
+              '请重新运行并在弹窗中点击「是」。')
+        return 1
     ap = argparse.ArgumentParser(description='PS5 auto jailbreak tool')
     ap.add_argument('--firmware', default=None, help='PS5 firmware, e.g. 11.60')
     ap.add_argument('--no-prompt', action='store_true', help='do not ask firmware')

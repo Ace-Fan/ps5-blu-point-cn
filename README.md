@@ -212,7 +212,7 @@ Get-NetAdapter | Format-Table Name, InterfaceIndex, Status, LinkSpeed
 
 - Python 3.8+
 - Linux / macOS / Windows：需 root / 管理员权限以发送原始 ICMPv6 套接字（`sudo`）；Linux/macOS 无需额外 Python 包
-- Windows：以管理员身份运行即可，无需额外 Python 包或 Npcap；若直连 PS5 的网卡禁用了 IPv6，请在适配器属性中启用（发送 RA 需要链路本地 IPv6 地址）
+- Windows：以管理员身份运行即可，无需额外 Python 包或 Npcap；用源码 `python ps5jail.py` 运行时若当前不是管理员，会自动弹出 UAC 申请提权并以管理员身份重新启动自身（`exploit.py`/`poc.py`/`vuln_test.py` 同样）；若直连 PS5 的网卡禁用了 IPv6，请在适配器属性中启用（发送 RA 需要链路本地 IPv6 地址）
 - 路由器 LAN 模式：PS5 与主机处于同一二层域（交换机、路由器 LAN 口或 Wi-Fi）；跨网段模式：路由器需配置 DHCPv6 中继
 
 ## 工作原理
