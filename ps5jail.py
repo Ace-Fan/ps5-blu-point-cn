@@ -84,7 +84,8 @@ def save_iface(idx):
         pass
 
 
-def choose_interface(iface_arg, ifindex_arg, target_ip, no_prompt=False):
+def choose_interface(iface_arg, ifindex_arg, target_ip, no_prompt=False,
+                     force_prompt=False):
     """选择直连网卡：--ifindex > --iface > 上次选择 > 交互选择 > auto。
 
     统一返回 (iface, ifindex)，优先用适配器索引避免中文网卡名编码问题。
@@ -124,28 +125,31 @@ def choose_interface(iface_arg, ifindex_arg, target_ip, no_prompt=False):
         pass
     auto_idx = auto_choice.get('index') if auto_choice else None
 
+    match = False
     if target_ip and auto_choice is not None:
         try:
             tip = ipaddress.IPv4Address(target_ip)
-            match = False
             if auto_choice.get('ipv4') and auto_choice.get('prefixlen'):
                 match = tip in ipaddress.IPv4Network(
                     '%s/%s' % (auto_choice['ipv4'],
                                auto_choice['prefixlen']), strict=False)
         except ValueError:
             match = False
-        if match:
+
+    if not force_prompt:
+        if target_ip and match:
             save_iface(auto_idx)
             print('  网卡：%s（idx=%s，已按 PS5 IP %s 自动匹配网段）' % (
                 auto_choice.get('name') or 'auto', auto_idx, target_ip))
             return 'auto', auto_idx
-
-    if not target_ip and auto_choice is not None and auto_idx is not None:
-        print('  网卡：%s（idx=%s，自动选择）' % (
-            auto_choice.get('name') or 'auto', auto_idx))
-        return 'auto', auto_idx
+        if not target_ip and auto_choice is not None and auto_idx is not None:
+            print('  网卡：%s（idx=%s，自动选择）' % (
+                auto_choice.get('name') or 'auto', auto_idx))
+            return 'auto', auto_idx
 
     saved = load_saved_iface()
+    if target_ip and match and auto_idx is not None:
+        saved = None
     default_idx = None
     if saved is not None:
         for i in ifaces:
@@ -927,8 +931,15 @@ def main():
     if args.autoload:
         return autoload_payloads(args, no_wait_home=True)
     if not iface_chosen:
+        try:
+            _interactive = sys.stdin is not None and sys.stdin.isatty()
+        except Exception:
+            _interactive = False
+        _force = bool(_interactive and not args.no_prompt
+                      and not args.iface and args.ifindex is None)
         args.iface, args.ifindex = choose_interface(
-            args.iface, args.ifindex, args.target_ip, args.no_prompt)
+            args.iface, args.ifindex, args.target_ip, args.no_prompt,
+            force_prompt=_force)
         args.iface_info = get_iface_info(args.ifindex, args.iface)
     print('  本次使用网卡：idx=%s（%s）' % (
         args.ifindex if args.ifindex is not None else '-', args.iface))
