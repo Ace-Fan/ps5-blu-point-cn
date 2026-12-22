@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.ps5.rootd</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Users/songwufan/.workbuddy/binaries/python/versions/3.13.12/bin/python3</string>
+    <string>/usr/local/libexec/ps5rootd.py</string>
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>StandardOutPath</key>
+  <string>/var/log/ps5rootd.log</string>
+  <key>StandardErrorPath</key>
+  <string>/var/log/ps5rootd.err.log</string>
+</dict>
+</plist>

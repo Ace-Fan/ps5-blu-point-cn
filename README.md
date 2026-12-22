@@ -1,173 +1,215 @@
-# PS5 Blu-Point (DHCPv6 Pre-Authentication Remote Code Execution)
+# PS5 Blu-Point（DHCPv6 预认证远程代码执行）
 
-Pre-authentication remote code execution chain for the PlayStation 5, exploiting vulnerabilities in the DHCPv6 client within `libSceNet.sprx`. Works from the local network with no user interaction beyond the PS5 initiating a network connection.
+针对 PlayStation 5 的预认证远程代码执行利用链，漏洞位于 `libSceNet.sprx` 的 DHCPv6 客户端。只需处于同一局域网，无需用户交互，PS5 发起网络连接时即可触发。
 
 https://github.com/user-attachments/assets/3fa6a87e-b61e-4d9c-bab6-b09c4fc2942c
 
-**Patched in PS5 system software 14.42.** The OOB read and stack overflow are both fixed. This release is for educational and archival purposes — if your PS5 is on 14.42 or later, these vulnerabilities no longer exist.
+**已在 PS5 系统软件 14.42 中修复。** 越界读取与栈溢出均已被修补。本版本仅供教育与归档研究 —— 若 PS5 为 14.42 或更高版本，这些漏洞已不存在。
 
-> **System stability is not guaranteed.** The exploit hijacks a DHCPv6 timer callback inside `libSceNet`'s timer manager thread and corrupts the timer chain and session list via heap unlink. While `repair_net_state` zeroes the corrupted data structures and releases the sceNetSync(3) mutex, the hijacked thread either halts in an infinite sleep or exits via `scePthreadExit`, and the network stack internals remain in a non-standard state. PSN sign-in, "Test Internet Connection", and network-heavy operations after exploitation may behave unexpectedly or crash. A full power cycle restores normal operation.
+> **系统稳定性不作保证。** 本利用会劫持 `libSceNet` 定时器管理器线程中的 DHCPv6 定时器回调，并通过堆解链破坏定时器链与会话链表。虽然 `repair_net_state` 会清零被破坏的数据结构并释放 sceNetSync(3) 互斥锁，但被劫持的线程要么进入无限休眠，要么经 `scePthreadExit` 退出，网络栈内部仍会处于非标准状态。利用后登录 PSN、「测试互联网连接」及高网络负载操作可能出现异常或崩溃。完全断电重启可恢复正常状态。
 
-## Vulnerabilities
+## 漏洞详情
 
-Three chained bugs in `libSceNet.sprx`:
+`libSceNet.sprx` 中的三个串联漏洞：
 
-1. **Out-of-bounds read** in IA_NA option parsing — leaks heap metadata, defeating ASLR in one exchange
-2. **Stack buffer overflow** in DNS server address processing — 9 DNS options overflow a 16-entry buffer via MOVBE indexed store, overwriting a pointer passed to `FreeChunk`
-3. **Unsafe unlink** in NetPool allocator — no fd/bk validation, giving a write-what-where primitive
+1. **IA_NA 选项解析越界读取** —— 泄露堆元数据，一次交互即可绕过 ASLR
+2. **DNS 服务器地址处理栈缓冲区溢出** —— 9 个 DNS 选项经 MOVBE 索引存储溢出 16 项缓冲区，覆盖传入 `FreeChunk` 的指针
+3. **NetPool 分配器不安全解链** —— 缺少 fd/bk 校验，提供任意地址写原语
 
-## Supported Firmware
+## 支持的固件
 
-All three vulnerabilities confirmed present via static analysis (MOVBE cluster + unlink pattern + IA_NA parsing) in every libSceNet binary from **4.03 through 13.60**.
+通过静态分析（MOVBE 指令簇 + 解链模式 + IA_NA 解析）确认，三个漏洞在 **4.03 至 13.60** 的所有 libSceNet 二进制中均存在。
 
-| Range | Versions | Chain | Notes |
-|-------|----------|-------|-------|
-| **8.00–13.60** | 24 versions | **Full jailbreak** (DHCPv6 → KASLR → relapse → kexec) | Live-tested on 13.20. Native `pop rdx` + LK R8 JOP |
-| **7.00–7.61** | 6 versions | **Full jailbreak** (via LC R8 JOP fallback) | `mov r8,rbx;call rax` from libSceLibcInternal. Needs live test |
-| **4.03–6.50** | 12 versions | **DHCPv6 RCE + KASLR leak** | No upstream relapse OID offsets. 4.xx/5.xx use `mov rdx,rsi` fallback (no native `pop rdx`) |
-| **14.00** | 1 version | **DHCPv6 RCE** (userland PoC, hardware-confirmed) | Notification RCE live-tested on retail. Relapse patched on 14.00 — userland chain only |
-| 14.22–14.23 | — | Vulns confirmed, offsets not derived | — |
-| **14.42+** | — | **Patched** | OOB read and stack overflow both fixed |
+| 范围 | 版本 | 利用链 | 说明 |
+|-------|------|--------|------|
+| **8.00–13.60** | 24 个版本 | **完整越狱**（DHCPv6 → KASLR → relapse → kexec） | 已在 13.20 实机验证；原生 `pop rdx` + LK R8 JOP |
+| **7.00–7.61** | 6 个版本 | **完整越狱**（经 LC R8 JOP 回退） | `mov r8,rbx;call rax` 来自 libSceLibcInternal，尚需实机验证 |
+| **4.03–6.50** | 12 个版本 | **DHCPv6 RCE + KASLR 泄露** | 无上游 relapse OID 偏移量；4.xx/5.xx 使用 `mov rdx,rsi` 回退（无原生 `pop rdx`） |
+| **14.00** | 1 个版本 | **DHCPv6 RCE**（用户态 PoC，硬件已确认） | 通知 RCE 已在零售机实测；14.00 已修补 relapse，仅用户态链可用 |
+| 14.22–14.23 | — | 已确认漏洞存在，偏移量未推导 | — |
+| **14.42+** | — | **已修复** | 越界读取与栈溢出均已修补 |
 
-44 firmware versions in `offsets.py`. 42 pass automated ROP chain replay with syscall argument validation (13.40/13.42 lack SPRX dumps).
+`offsets.py` 收录 44 个固件版本。其中 42 个通过自动化 ROP 链重放与系统调用参数校验（13.40/13.42 缺少 SPRX 转储）。
 
-No SPRX dumps available for 3.xx, 4.00, or 4.02 — KERNEL entries exist for those versions if the libraries are sourced later.
+3.xx、4.00、4.02 暂无 SPRX 转储 —— 若后续获取对应库，可补充 KERNEL 条目。
 
-## Network Setup
+## 新版用法速览
 
-The tools act as a rogue DHCPv6 server on your computer. The PS5 must be on the same Layer 2 network (same switch or direct Ethernet cable).
+无需静态 `10.77.0.x` 地址、无需交叉网线、无需硬编码 `eth0`。工具在 Linux、macOS、Windows 上自动识别活动网卡、本机 IPv4/IPv6 网段、RA 前缀以及 PS5 的 IPv4 地址。
 
-### Quick Setup
+| 场景 | 命令（Linux / macOS） |
+|------|----------------------|
+| PS5 与电脑在同一路由器 LAN / 交换机 / Wi-Fi（任意网段） | `sudo python3 exploit.py --payload relapse` |
+| 任意固件漏洞检测 | `sudo python3 vuln_test.py` |
+| 仅弹窗通知 PoC | `sudo python3 poc.py` |
+| 指定网卡 | `sudo python3 poc.py --iface en0` |
+| 自动发现不到 PS5 IPv4 时 | `sudo python3 poc.py --arp-scan` 或 `--target-ip 192.168.1.23` |
+| 共享局域网下不充当默认路由器 | `sudo python3 exploit.py --router-lifetime 0` |
+| 电脑与 PS5 分属不同网段（路由器 DHCPv6 中继） | `sudo python3 exploit.py --relay --target-ip <PS5的IPv4>` |
+| 查看检测到的网卡与默认路由 | `python3 poc.py --list-ifaces` |
 
-1. **Connect your PS5 directly to your computer** via Ethernet, or put both on the same switch/VLAN with no router between them.
+Windows（管理员 PowerShell，需 Scapy + Npcap）：`python exploit.py --ifindex 2`，其余参数一致。
 
-2. **On the PS5**, go to Settings > Network > Settings > Set Up Internet Connection. Select your connection and configure it with **Manual** IP settings:
-   - IP Address: `10.77.0.2`
-   - Subnet Mask: `255.255.255.0`
-   - Default Gateway: `10.77.0.1`
-   - Primary DNS: `10.77.0.1` (or any value)
-   - Leave MTU and Proxy as default
+随后在 PS5 上触发 **「测试互联网连接」**。
 
-3. **On your computer**, assign a static IP on the same subnet:
+| 参数 | 说明 |
+|------|------|
+| `--firmware 版本` | PS5 系统版本（默认 `11.60`）。**必须与 PS5 实际系统版本一致**，例如 11.60 用 `--firmware 11.60`，13.60 用 `--firmware 13.60`；版本不匹配会导致利用链崩溃或关机 |
+| `--iface auto` *(默认)* | 选择默认路由网卡；也可指定任意名称（`en0`、`eth0`、`Ethernet 7`） |
+| `--ifindex N` | 网卡索引（Windows：来自 `Get-NetAdapter`） |
+| `--target-ip IP` | 覆盖 PS5 IPv4 自动发现 |
+| `--arp-scan` | Ping 扫描本地 IPv4 网段以学习 PS5 的 MAC→IPv4 映射 |
+| `--ra-prefix 前缀` | 覆盖 RA 通告的 /64 前缀（默认取网卡自身 IPv6 前缀，否则回退到 `2001:db8::`） |
+| `--router-lifetime N` | RA 路由器生存时间（秒，默认 `1800`；共享 LAN 建议设为 `0`） |
+| `--relay` | 接受路由器的 RFC 8415 DHCPv6 Relay-Forward 并以 Relay-Reply 回复 |
+| `--list-ifaces` | 列出活动网卡（索引/IPv4/MAC/链路本地地址）与默认路由并退出 |
+| `-v` | 详细日志：数据包 / RA / 邻居发现（`poc.py`、`exploit.py`） |
+
+## 网络配置
+
+工具在本机充当伪造 DHCPv6 服务器。无需静态 `10.77.0.x` 配置：**任意网卡与任意 IPv4/IPv6 网段均可用**，包括通过普通家用路由器连接的 PS5。
+
+### 快速配置（路由器 LAN / 同一二层网络）
+
+1. 将 PS5 接入路由器（有线或 Wi-Fi），网络设置保持 **自动（DHCP）**；将电脑接到 **同一路由器 / LAN**（或同一交换机 / Wi-Fi）。无需交叉网线、无需手动 IP、无需静态路由。
+
+2. 不带网卡或 IP 参数直接运行 —— 默认 `--iface auto` 会选中持有默认路由的网卡，从该网卡的真实 IPv6 前缀推导 RA 前缀，并通过 NDP/ARP 邻居表自动学习 PS5 的 IPv4 地址：
    ```bash
-   # Linux
-   sudo ip addr add 10.77.0.1/24 dev eth0
-   sudo ip link set eth0 up
-
-   # Windows (admin PowerShell)
-   New-NetIPAddress -InterfaceAlias "Ethernet" -IPAddress 10.77.0.1 -PrefixLength 24
+   sudo python3 poc.py
    ```
 
-4. **Verify connectivity**:
-   ```bash
-   ping 10.77.0.2
-   ```
+3. 在 PS5 上触发 **「测试互联网连接」**（或开机启用网络）。PS5 会向 `ff02::1:2` 发送 DHCPv6 Solicit，工具以特制 Advertise/Reply 响应触发漏洞。
 
-When the PS5 performs "Test Internet Connection" (or boots with networking enabled), it sends a DHCPv6 Solicit. The tool responds with crafted Advertise/Reply packets to trigger the vulnerabilities.
-
-## Files
-
-| File | Purpose |
-|------|---------|
-| `vuln_test.py` | Firmware-independent vulnerability tester — confirms OOB read and DNS overflow, no offsets needed |
-| `poc.py` | Proof-of-concept RCE — displays an attacker-controlled notification on the PS5 screen |
-| `exploit.py` | Full exploit chain — ASLR bypass, GOT leak, ROP, TCP pivot, KASLR leak, kernel exploit, jailbreak |
-| `offsets.py` | Firmware-specific offsets for libSceNet, libSceLibcInternal, libkernel_sys, and kernel (44 versions) |
-| `rop.py` | ROP chain builder with firmware-aware gadget selection (`set_r8`, `set_args`, `pop_rdx` fallbacks) |
-| `kaslr_leak.py` | KASLR leak payload (route socket trick) |
-| `chains/` | Relapse kernel exploit (AIO multi-wait UAF, sysctl R/W, priv esc, kexp + elfldr) |
-| `tools/verify_offsets.py` | Offline byte-pattern verification of all offsets against raw SPRX files |
-| `tools/replay_chain.py` | ROP chain replay in Unicorn with syscall argument validation and fd tracking |
-| `external/` | Third-party payloads: [kexp](https://github.com/ufm42/kexp), [elfldr](https://github.com/ps5-payload-dev/elfldr), post-escalation shellcode |
-
-## Usage
-
-All tools require root/admin for raw socket access. On Linux, use `sudo`. On Windows, run from an admin PowerShell and install [Scapy](https://scapy.readthedocs.io/) + [Npcap](https://npcap.com/) for Router Advertisement support.
-
-### Vulnerability Test (any firmware)
-
-Confirms whether the OOB read and DNS stack overflow exist. No offsets needed.
+自动识别需要辅助时的可用选项：
 
 ```bash
-# Linux
-sudo python3 vuln_test.py --iface eth0 --target-ip 10.77.0.2
-
-# Windows (admin PowerShell)
-python vuln_test.py --ifindex 2 --target-ip 10.77.0.2
-
-# Test OOB leak only (non-destructive)
-sudo python3 vuln_test.py --iface eth0 --target-ip 10.77.0.2 --test oob
-
-# Test DNS overflow only (crashes the PS5 network stack)
-sudo python3 vuln_test.py --iface eth0 --target-ip 10.77.0.2 --test overflow
+python3 poc.py --list-ifaces                 # 查看网卡与默认路由
+sudo python3 poc.py --iface en0              # 指定网卡（macOS/Linux）
+sudo python3 poc.py --ifindex 2              # 按索引指定（Windows）
+sudo python3 poc.py --target-ip 192.168.1.23 # 手动指定 PS5 IPv4
+sudo python3 poc.py --arp-scan               # Ping 扫描本地网段学习 PS5 MAC→IPv4
+sudo python3 poc.py --router-lifetime 0      # 不把本机通告为默认路由器
+sudo python3 poc.py --ra-prefix 2001:db8::   # 覆盖 RA 前缀
 ```
 
-Then trigger **"Test Internet Connection"** on the PS5.
+### 主机与 PS5 之间隔着路由器（不同网段）
 
-### Proof-of-Concept RCE
-
-Displays an attacker-controlled notification on the PS5 screen.
+DHCPv6 Solicit 与 Router Advertisement 均为链路本地组播（`ff02::1:2`、`ff02::1`），无法自行穿越路由器。若电脑与 PS5 处于 **不同 IPv4/IPv6 子网**，请将路由器配置为 **DHCPv6 中继代理**，把 UDP/547 转发到本机的单播 IPv6 地址。工具支持 RFC 8415 `Relay-Forward` / `Relay-Reply`，会自动解包与封包内层 DHCPv6 消息：
 
 ```bash
-# Linux (auto-detects firmware, or specify)
-sudo python3 poc.py --iface eth0
-sudo python3 poc.py --iface eth0 --firmware 12.70
-
-# Windows (admin PowerShell)
-python poc.py --ifindex 2 --target-ip 10.77.0.2
+sudo python3 exploit.py --relay --target-ip <PS5的IPv4> --iface <本机网卡>
 ```
 
-Then trigger **"Test Internet Connection"** on the PS5.
+- 路由器需能到达本机 IPv6 地址的 UDP/547，且本机需能路由到 PS5 的 IPv4 地址（供 9020 端口的 TCP 跳板使用）。
+- 由于 RA 无法穿越路由器，请在 PS5 上触发 **「测试互联网连接」**，由中继转发其 Solicit。
 
-### Full Exploit
+> **注意：** 在共享局域网发送 M=1/O=1 的 Router Advertisement 可能使其他 IPv6 主机请求 DHCPv6 地址。使用 `--router-lifetime 0` 可避免把本机通告为默认路由器；M/O 标志仍会触发 PS5 发起 DHCPv6。
 
-Runs the complete chain: ASLR bypass, code execution, KASLR leak, kernel privilege escalation, jailbreak payload delivery.
+## 文件
+
+| 文件 | 用途 |
+|------|------|
+| `netenv.py` | 跨平台网络层：网卡/RA 前缀/目标 IP 自动发现、NDP/ARP 邻居查询、DHCPv6 中继支持 |
+| `vuln_test.py` | 与固件无关的漏洞检测器 —— 确认越界读取与 DNS 溢出，无需偏移量 |
+| `poc.py` | 概念验证 RCE —— 在 PS5 屏幕上显示攻击者可控的通知 |
+| `exploit.py` | 完整利用链 —— ASLR 绕过、GOT 泄露、ROP、TCP 跳板、KASLR 泄露、内核利用、越狱 |
+| `offsets.py` | libSceNet、libSceLibcInternal、libkernel_sys 与内核的各固件偏移量（44 个版本） |
+| `rop.py` | ROP 链构建器，按固件版本选择 gadget（`set_r8`、`set_args`、`pop_rdx` 回退） |
+| `kaslr_leak.py` | KASLR 泄露载荷（路由套接字技巧） |
+| `chains/` | Relapse 内核利用（AIO multi-wait UAF、sysctl 读写、提权、kexp + elfldr） |
+| `tools/verify_offsets.py` | 对照原始 SPRX 文件离线校验全部偏移量的字节模式 |
+| `tools/replay_chain.py` | 在 Unicorn 中重放 ROP 链，校验系统调用参数并跟踪 fd |
+| `external/` | 第三方载荷：[kexp](https://github.com/ufm42/kexp)、[elfldr](https://github.com/ps5-payload-dev/elfldr)、提权后 shellcode |
+
+## 用法
+
+所有工具均需 root/管理员权限以创建原始 ICMPv6 套接字（发送 RA）。Linux/macOS 使用 `sudo`；Windows 以管理员 PowerShell 运行，并安装 [Scapy](https://scapy.readthedocs.io/) + [Npcap](https://npcap.com/)。
+
+所有工具共用同一套网络参数（`--iface auto`、`--ifindex`、`--target-ip`、`--ra-prefix`、`--router-lifetime`、`--arp-scan`、`--relay`、`--list-ifaces`）。
+
+### 漏洞检测（任意固件）
+
+确认越界读取与 DNS 栈溢出是否存在，无需偏移量。
 
 ```bash
-# Linux (auto-detects firmware)
-sudo python3 exploit.py --iface eth0 --target-ip 10.77.0.2 --payload relapse
+# Linux / macOS（自动网卡 + 自动目标）
+sudo python3 vuln_test.py
 
-# Specify firmware explicitly
-sudo python3 exploit.py --iface eth0 --target-ip 10.77.0.2 --firmware 9.00
+# 仅测试越界读取（非破坏性）
+sudo python3 vuln_test.py --test oob
 
-# Dry run (stop after GOT leak, print library bases)
-sudo python3 exploit.py --iface eth0 --target-ip 10.77.0.2 --dry-run
+# 仅测试 DNS 溢出（会导致 PS5 网络栈崩溃）
+sudo python3 vuln_test.py --test overflow
+
+# Windows（管理员 PowerShell）
+python vuln_test.py --ifindex 2
 ```
 
-Then trigger **"Test Internet Connection"** on the PS5. The exploit takes ~16 seconds from first Solicit to completion.
+随后在 PS5 上触发 **「测试互联网连接」**。
 
-### Finding Your Interface (Windows)
+### 概念验证 RCE
+
+在 PS5 屏幕上显示攻击者可控的通知消息。
+
+```bash
+sudo python3 poc.py
+sudo python3 poc.py --firmware 12.70
+sudo python3 poc.py -v          # 详细数据包 / RA 日志
+
+# Windows（管理员 PowerShell）
+python poc.py --ifindex 2
+```
+
+随后在 PS5 上触发 **「测试互联网连接」**。
+
+### 完整利用
+
+运行完整利用链：ASLR 绕过、代码执行、KASLR 泄露、内核提权、越狱载荷投递。
+
+```bash
+sudo python3 exploit.py --payload relapse
+sudo python3 exploit.py --firmware 9.00
+sudo python3 exploit.py --dry-run   # GOT 泄露后停止，打印库基址
+```
+
+随后在 PS5 上触发 **「测试互联网连接」**。从首个 Solicit 到完成约需 16 秒。
+
+### 查找网卡
+
+```bash
+python3 poc.py --list-ifaces       # Linux / macOS / Windows
+```
 
 ```powershell
 Get-NetAdapter | Format-Table Name, InterfaceIndex, Status, LinkSpeed
 ```
 
-Use the `InterfaceIndex` value with `--ifindex`.
+将名称传给 `--iface`，或将 `InterfaceIndex` 传给 `--ifindex`。
 
-## Requirements
+## 运行环境
 
 - Python 3.8+
-- Linux: root/sudo for raw sockets
-- Windows: admin PowerShell, [Scapy](https://scapy.readthedocs.io/) (`pip install scapy`), [Npcap](https://npcap.com/)
-- PS5 and host on the same L2 network segment
+- Linux / macOS / Windows：需 root / 管理员权限以发送原始 ICMPv6 套接字（`sudo`）；Linux/macOS 无需额外 Python 包
+- Windows：[Scapy](https://scapy.readthedocs.io/)（`pip install scapy`）、[Npcap](https://npcap.com/)
+- 路由器 LAN 模式：PS5 与主机处于同一二层域（交换机、路由器 LAN 口或 Wi-Fi）；跨网段模式：路由器需配置 DHCPv6 中继
 
-## How It Works
+## 工作原理
 
-1. **Router Advertisement** — PS5 initiates DHCPv6
-2. **Exchange 1** — Oversized Advertise leaks heap pointers (ASLR bypass)
-3. **Exchange 2** — DNS overflow + fake chunk unlink + timer chain, GOT leak reveals `libSceLibcInternal` and `libkernel` bases
-4. **Exchange 2b** — Buffer overwrite arms a delayed timer with `LC_PIVOT`, stack pivot into ROP chain
-5. **TCP Pivot** — ROP opens a TCP listener, accepts a connection, reads the next-stage payload
-6. **KASLR Leak** — Route socket trick leaks a kernel return address
-7. **Relapse** — AIO multi-wait mode-0 UAF, sysctl OID corruption, kernel read/write, privilege escalation, kexp + elfldr launch
+1. **Router Advertisement** —— 触发 PS5 发起 DHCPv6
+2. **交互 1** —— 超长 Advertise 泄露堆指针（绕过 ASLR）
+3. **交互 2** —— DNS 溢出 + 伪造块解链 + 定时器链，GOT 泄露揭示 `libSceLibcInternal` 与 `libkernel` 基址
+4. **交互 2b** —— 缓冲区覆写布置延迟定时器，经 `LC_PIVOT` 栈切换到 ROP 链
+5. **TCP 跳板** —— ROP 打开 TCP 监听端口，接受连接并读取下一阶段载荷
+6. **KASLR 泄露** —— 路由套接字技巧泄露内核返回地址
+7. **Relapse** —— AIO multi-wait mode-0 UAF、sysctl OID 破坏、内核读写、提权、kexp + elfldr 启动
 
-## Credits
+## 致谢
 
-- Kernel exploit technique (relapse/AIO UAF) and [wobkot](https://github.com/ufm42/wobkot) by ufm42
-- [kexp](https://github.com/ufm42/kexp) kernel exploit payload by ufm42
-- [elfldr](https://github.com/ps5-payload-dev/elfldr) ELF loader by ps5-payload-dev
-- [Dr.Yenyen](https://github.com/DrYenyen) for domain knowledge and testing
+- 内核利用技术（relapse/AIO UAF）及 [wobkot](https://github.com/ufm42/wobkot) 由 ufm42 提供
+- [kexp](https://github.com/ufm42/kexp) 内核利用载荷由 ufm42 提供
+- [elfldr](https://github.com/ps5-payload-dev/elfldr) ELF 加载器由 ps5-payload-dev 提供
+- [Dr.Yenyen](https://github.com/DrYenyen) 提供领域知识与测试支持
 
-## License
+## 许可
 
-This project is released for educational and research purposes. Use responsibly.
+本项目仅供教育与研究使用，请负责任地使用。
