@@ -140,6 +140,11 @@ def choose_interface(iface_arg, ifindex_arg, target_ip, no_prompt=False):
                 auto_choice.get('name') or 'auto', auto_idx, target_ip))
             return 'auto', auto_idx
 
+    if not target_ip and auto_choice is not None and auto_idx is not None:
+        print('  网卡：%s（idx=%s，自动选择）' % (
+            auto_choice.get('name') or 'auto', auto_idx))
+        return 'auto', auto_idx
+
     saved = load_saved_iface()
     default_idx = None
     if saved is not None:
@@ -421,6 +426,31 @@ def choose_target(arg, iface_info=None, no_prompt=False):
     except Exception:
         interactive = False
 
+    saved = load_saved_target()
+    if interactive and not no_prompt:
+        if saved:
+            tip = '  请输入 PS5 的 IPv4 地址 [回车默认 %s]: ' % saved
+        else:
+            tip = '  请输入 PS5 的 IPv4 地址（回车=自动扫描网段）: '
+        print('\n  PS5 的 IPv4 可在 PS5「设置 → 网络 → 连接状态」查看')
+        while True:
+            try:
+                raw = input(tip)
+            except (EOFError, KeyboardInterrupt):
+                print()
+                return saved or ''
+            ip = raw.strip()
+            if not ip:
+                if saved:
+                    print('  PS5 目标 IP：%s（已记住）' % saved)
+                    return saved
+                break
+            if _valid_ipv4(ip):
+                save_target(ip)
+                print('  PS5 目标 IP：%s（已记住，下次回车即可）' % ip)
+                return ip
+            print('  无效的 IPv4 地址：%s（示例：192.168.0.108）' % ip)
+
     cands = []
     net = _iface_subnet(iface_info)
     if net is not None:
@@ -457,28 +487,13 @@ def choose_target(arg, iface_info=None, no_prompt=False):
         for c in cands:
             print('    - %s' % _describe_candidate(c))
 
-    saved = load_saved_target()
     if saved:
         print('  PS5 目标 IP：%s（自动检测未发现，沿用上次记住的；可用 --target-ip 修改）' % saved)
         return saved
 
     if interactive and not no_prompt:
-        print('\n  暂未自动发现 PS5。请确认 PS5 已开机、与电脑用网线直连。')
-        while True:
-            try:
-                raw = input('  输入 PS5 的 IPv4 地址（直接回车=启动后自动扫描等待）: ')
-            except (EOFError, KeyboardInterrupt):
-                print()
-                return ''
-            ip = raw.strip()
-            if not ip:
-                print('  将启动自动扫描，等待 PS5 上线后自动越狱')
-                return ''
-            if _valid_ipv4(ip):
-                save_target(ip)
-                print('  PS5 目标 IP：%s（已记住，下次无需再输）' % ip)
-                return ip
-            print('  无效的 IPv4 地址：%s（示例：192.168.0.108）' % ip)
+        print('  将启动自动扫描，等待 PS5 上线后自动越狱')
+        return ''
 
     print('  暂未检测到 PS5，将启动后自动扫描等待（每 5 秒重试；也可用 --target-ip 手动指定）')
     return ''
@@ -892,11 +907,16 @@ def main():
         if not args.target_ip:
             return 2
     else:
-        args.iface, args.ifindex = choose_interface(
-            args.iface, args.ifindex, None, args.no_prompt)
-        iface_chosen = True
-        args.iface_info = get_iface_info(args.ifindex, args.iface)
-        args.target_ip = choose_target(None, args.iface_info, args.no_prompt)
+        scan_info = None
+        if args.iface or args.ifindex is not None:
+            scan_info = get_iface_info(args.ifindex, args.iface)
+        else:
+            try:
+                import netenv
+                scan_info = netenv.auto_select_interface(None)
+            except Exception:
+                scan_info = None
+        args.target_ip = choose_target(None, scan_info, args.no_prompt)
         if args.target_ip is None:
             return 2
         if not args.target_ip and (args.verify or args.autoload):

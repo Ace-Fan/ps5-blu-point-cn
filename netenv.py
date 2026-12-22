@@ -376,12 +376,22 @@ def auto_select_interface(target_ip=None):
             if matches:
                 gw_iface, _ = get_default_gateway()
                 # 多个网卡处于同一网段时（例如直连线和 Wi-Fi 都是 192.168.0.x），
-                # 优先选非默认路由网卡（直连 PS5 的那块），并避开无线网卡。
-                pool = [i for i in matches if i['name'] != gw_iface] or matches
-                for i in pool:
-                    if not _is_wireless_iface(i):
-                        return i
-                return pool[0]
+                # 优先选有线物理网卡（避开 Wi-Fi），其次非默认路由网卡。
+                gw_iface, _ = get_default_gateway()
+                ordered = []
+                for i in matches:
+                    if not _is_wireless_iface(i) and i['name'] != gw_iface:
+                        ordered.append(i)
+                for i in matches:
+                    if not _is_wireless_iface(i) and i not in ordered:
+                        ordered.append(i)
+                for i in matches:
+                    if i['name'] != gw_iface and i not in ordered:
+                        ordered.append(i)
+                for i in matches:
+                    if i not in ordered:
+                        ordered.append(i)
+                return ordered[0]
         except ValueError:
             pass
     # 还不知道 PS5 IP 时：直连场景优先有 IPv4 的有线物理网卡
