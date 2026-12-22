@@ -137,6 +137,40 @@ def ensure_admin(skip_elevation=False):
     return None
 
 
+def ensure_windows_firewall(port=547, timeout=8):
+    """确保 Windows 防火墙放行入站 UDP port（PS5 的 DHCPv6 Solicit 需能到达本机）。"""
+    if not IS_WINDOWS:
+        return True
+    if os.environ.get('PS5JAIL_FW_OK') == '1':
+        return True
+    rule = 'PS5Jail DHCPv6 UDP %d' % port
+    try:
+        r = subprocess.run(
+            ['netsh', 'advfirewall', 'firewall', 'show', 'rule',
+             'name=' + rule],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            timeout=timeout)
+        if r.returncode != 0:
+            r = subprocess.run(
+                ['netsh', 'advfirewall', 'firewall', 'add', 'rule',
+                 'name=' + rule, 'dir=in', 'action=allow',
+                 'protocol=udp', 'localport=%d' % port, 'profile=any'],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                timeout=timeout)
+            if r.returncode != 0:
+                print('  [!] 未能自动添加 Windows 防火墙放行规则（入站 UDP %d）；'
+                      '若长时间没有「收到 Solicit」，请允许 python.exe 通过防火墙'
+                      '或手动添加该规则' % port, flush=True)
+                return False
+            print('  [NET] 已在 Windows 防火墙放行入站 UDP %d（PS5 的 Solicit）' % port,
+                  flush=True)
+    except Exception as e:
+        print('  [!] 配置 Windows 防火墙规则失败：%s' % e, flush=True)
+        return False
+    os.environ['PS5JAIL_FW_OK'] = '1'
+    return True
+
+
 def vprint(*args, **kwargs):
     if VERBOSE:
         print(*args, **kwargs)
