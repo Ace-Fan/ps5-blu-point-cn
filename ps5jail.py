@@ -124,6 +124,22 @@ def choose_interface(iface_arg, ifindex_arg, target_ip, no_prompt=False):
         pass
     auto_idx = auto_choice.get('index') if auto_choice else None
 
+    if target_ip and auto_choice is not None:
+        try:
+            tip = ipaddress.IPv4Address(target_ip)
+            match = False
+            if auto_choice.get('ipv4') and auto_choice.get('prefixlen'):
+                match = tip in ipaddress.IPv4Network(
+                    '%s/%s' % (auto_choice['ipv4'],
+                               auto_choice['prefixlen']), strict=False)
+        except ValueError:
+            match = False
+        if match:
+            save_iface(auto_idx)
+            print('  网卡：%s（idx=%s，已按 PS5 IP %s 自动匹配网段）' % (
+                auto_choice.get('name') or 'auto', auto_idx, target_ip))
+            return 'auto', auto_idx
+
     saved = load_saved_iface()
     default_idx = None
     if saved is not None:
