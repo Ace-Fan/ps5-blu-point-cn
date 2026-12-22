@@ -67,7 +67,6 @@ MSG_NAMES = {
 VERBOSE = False
 _ifindex = None
 _ifname = None
-_scapy_iface = None
 _scopeid = None
 _mac = None
 _ipv4 = None
@@ -341,6 +340,22 @@ def get_default_gateway():
     return (None, None)
 
 
+_WIRELESS_KEYS = ('wi-fi', 'wifi', 'wlan', 'wireless', '无线')
+_VIRTUAL_KEYS = ('vethernet', 'virtual', 'vmware', 'vmnet', 'virtualbox',
+                 'hyper-v', 'loopback', 'bluetooth', 'zerotier', 'tailscale',
+                 'wsl', 'docker', 'npcap')
+
+
+def _is_wireless_iface(info):
+    nm = (info.get('name') or '').lower()
+    return any(k in nm for k in _WIRELESS_KEYS)
+
+
+def _is_virtual_iface(info):
+    nm = (info.get('name') or '').lower()
+    return any(k in nm for k in _VIRTUAL_KEYS)
+
+
 def auto_select_interface(target_ip=None):
     """选择能够到达 target_ip 的网卡，否则选择默认路由网卡。"""
     ifaces = [i for i in list_interfaces() if i.get('active', True)]
@@ -349,21 +364,69 @@ def auto_select_interface(target_ip=None):
     if target_ip:
         try:
             tip = ipaddress.IPv4Address(target_ip)
+            matches = []
             for i in ifaces:
                 if i['ipv4'] and i['prefixlen']:
-                    if tip in ipaddress.IPv4Network(
-                            f"{i['ipv4']}/{i['prefixlen']}", strict=False):
+                    try:
+                        if tip in ipaddress.IPv4Network(
+                                f"{i['ipv4']}/{i['prefixlen']}", strict=False):
+                            matches.append(i)
+                    except ValueError:
+                        pass
+            if matches:
+                gw_iface, _ = get_default_gateway()
+                # 多个网卡处于同一网段时（例如直连线和 Wi-Fi 都是 192.168.0.x），
+                # 优先选非默认路由网卡（直连 PS5 的那块），并避开无线网卡。
+                pool = [i for i in matches if i['name'] != gw_iface] or matches
+                for i in pool:
+                    if not _is_wireless_iface(i):
                         return i
+                return pool[0]
         except ValueError:
             pass
+    # 还不知道 PS5 IP 时：直连场景优先有 IPv4 的有线物理网卡
+    # （非默认路由优先，避开 Wi-Fi 与虚拟网卡）。
     gw_iface, _ = get_default_gateway()
+    wired = [i for i in ifaces
+             if i.get('ipv4') and not _is_wireless_iface(i)
+             and not _is_virtual_iface(i)]
+    non_gw = [i for i in wired if not gw_iface or i['name'] != gw_iface]
+    if non_gw:
+        return non_gw[0]
     for i in ifaces:
         if gw_iface and i['name'] == gw_iface and i['ipv4']:
             return i
+    if wired:
+        return wired[0]
     for i in ifaces:
         if i['ipv4'] and not i['name'].startswith(('utun', 'awdl', 'llw', 'bridge')):
             return i
     return ifaces[0]
+
+
+def show_interface_brief(target_ip):
+    """启动时常驻程序调用：列出活动网卡并显示按目标 IP 自动选中的网卡。"""
+    try:
+        ifaces = [i for i in list_interfaces() if i.get('active', True)]
+        if not ifaces:
+            print('  [NET] 未发现活动网卡（请检查网线/IPv6 是否启用）', flush=True)
+            return
+        print('  [NET] 活动网卡：', flush=True)
+        for i in ifaces:
+            print('    - %-14s idx=%-4s IPv4=%s/%s LL6=%s' % (
+                i.get('name'), i.get('index'), i.get('ipv4') or '-',
+                i.get('prefixlen') or '-', i.get('link_local') or '-'), flush=True)
+        chosen = auto_select_interface(target_ip)
+        if chosen:
+            print('  [NET]  auto 将使用：%s（idx=%s，IPv4=%s/%s）' % (
+                chosen.get('name'), chosen.get('index'),
+                chosen.get('ipv4') or '-', chosen.get('prefixlen') or '-'),
+                flush=True)
+        else:
+            print('  [NET] auto 未选中任何网卡，请用 --iface/--ifindex 指定',
+                  flush=True)
+    except Exception as e:
+        print('  [NET] 网卡自检失败：%s' % e, flush=True)
 
 
 def resolve_interface(iface='auto', ifindex=None):
@@ -372,7 +435,7 @@ def resolve_interface(iface='auto', ifindex=None):
     `iface='auto'` (the 默认) picks the 默认-route interface with an
     IPv4 address, so the tool works on any machine without knowing eth0/en0.
     """
-    global _ifindex, _ifname, _scapy_iface, _scopeid
+    global _ifindex, _ifname, _scopeid
     global _mac, _ipv4, _prefixlen, _ipv6_ll, _ipv6_prefixes
 
     if iface in (None, '', 'auto'):
@@ -422,16 +485,6 @@ def resolve_interface(iface='auto', ifindex=None):
                         print('    请使用 --iface auto 或 --ifindex N（来自 Get-NetAdapter）。')
                         sys.exit(1)
         _scopeid = _resolve_scopeid_windows()
-        try:
-            from scapy.arch.windows import get_windows_if_list
-            for i in get_windows_if_list():
-                if i.get('index') == _ifindex or i.get('name') == _ifname:
-                    _scapy_iface = i.get('name', _ifname)
-                    break
-        except Exception:
-            _scapy_iface = _ifname
-        if not _scapy_iface:
-            _scapy_iface = _ifname
     else:
         _ifname = iface
         if selected is None or _ifindex is None:
@@ -446,7 +499,6 @@ def resolve_interface(iface='auto', ifindex=None):
                     print('    请使用 --iface auto（或 --list-ifaces 查看可用网卡）。')
                     sys.exit(1)
         _scopeid = _ifindex
-        _scapy_iface = _ifname
 
     if selected is None:
         _mac = get_mac_address()
@@ -839,12 +891,22 @@ def create_socket():
 
     if IS_WINDOWS:
         ll_addr = None if _relay_mode else get_interface_ipv6()
+        bound = False
         if ll_addr:
             bare_addr = ll_addr.split('%')[0]
-            s.bind((bare_addr, DHCP6_SERVER_PORT, 0, _scopeid))
-            vprint(f'  [SOCK] 绑定到 [{bare_addr}]:{DHCP6_SERVER_PORT} scopeid={_scopeid}')
-        else:
-            s.bind(('::', DHCP6_SERVER_PORT))
+            try:
+                s.bind((bare_addr, DHCP6_SERVER_PORT, 0, _scopeid))
+                bound = True
+                vprint(f'  [SOCK] 绑定到 [{bare_addr}]:{DHCP6_SERVER_PORT} scopeid={_scopeid}')
+            except OSError as e:
+                print(f'  [NET] 绑定 [{bare_addr}%{_scopeid}]:{DHCP6_SERVER_PORT} 失败：{e}；'
+                      f'回退到通配绑定 [::]:{DHCP6_SERVER_PORT}', flush=True)
+        if not bound:
+            try:
+                s.bind(('::', DHCP6_SERVER_PORT))
+            except OSError as e:
+                raise OSError(
+                    f'绑定 UDP {DHCP6_SERVER_PORT} 失败（端口被占用或权限不足）：{e}') from e
             vprint(f'  [SOCK] 绑定到 [::]:{DHCP6_SERVER_PORT}')
     else:
         # 将套接字绑定到 [::]:547 且限定在所选网卡：
@@ -868,6 +930,60 @@ def create_socket():
     return s, _scopeid
 
 
+def _icmpv6_checksum(src, dst, payload):
+    """计算 ICMPv6 校验和（含 IPv6 伪首部）；payload 的校验和字段须为 0。"""
+    pseudo = (socket.inet_pton(socket.AF_INET6, src)
+              + socket.inet_pton(socket.AF_INET6, dst)
+              + struct.pack('>I', len(payload)) + b'\x00\x00\x00' + bytes([58]))
+    data = pseudo + payload
+    if len(data) % 2:
+        data += b'\x00'
+    total = sum(struct.unpack(f'>{len(data) // 2}H', data))
+    while total >> 16:
+        total = (total & 0xFFFF) + (total >> 16)
+    return (~total) & 0xFFFF
+
+
+def _send_ra_windows(ra):
+    """Windows：用原始 ICMPv6 套接字发送 RA，不依赖 Npcap / Scapy。
+
+    Windows 的 IPPROTO_ICMPV6 原始套接字不会替调用者补算校验和（与 Unix 不同），
+    因此绑定本网卡链路本地地址作为源地址，并自行填好 ICMPv6 校验和。
+    """
+    src = get_interface_ipv6()
+    if not src:
+        raise OSError(
+            f'网卡 {_ifname} 没有链路本地 IPv6 地址，请在该网卡属性中启用 IPv6')
+    scope = _scopeid if _scopeid is not None else (_ifindex or 0)
+    proto = getattr(socket, 'IPPROTO_ICMPV6', 58)
+    s = socket.socket(socket.AF_INET6, socket.SOCK_RAW, proto)
+    try:
+        for opt in (getattr(socket, 'IPV6_MULTICAST_HOPS', 10),
+                    getattr(socket, 'IPV6_UNICAST_HOPS', 4)):
+            try:
+                s.setsockopt(socket.IPPROTO_IPV6, opt, 255)
+            except OSError:
+                pass
+        if _ifindex is not None:
+            try:
+                s.setsockopt(socket.IPPROTO_IPV6,
+                             socket.IPV6_MULTICAST_IF, _ifindex)
+            except OSError:
+                pass
+        # 绑定源地址（scope ID 指定出接口），保证伪首部与内核实际源地址一致
+        try:
+            s.bind((src, 0, 0, _scopeid or 0))
+        except OSError as e:
+            print(f'  [NET] RA 绑定源地址 {src}%{_scopeid} 失败：{e}；改由系统选择源地址', flush=True)
+        pkt = bytearray(ra)
+        pkt[2:4] = b'\x00\x00'
+        csum = _icmpv6_checksum(src, 'ff02::1', bytes(pkt))
+        pkt[2:4] = struct.pack('>H', csum)
+        s.sendto(bytes(pkt), ('ff02::1', 0, 0, scope))
+    finally:
+        s.close()
+
+
 def send_ra():
     """在所选网卡上发送 IPv6 Router Advertisement（M=1 O=1）。"""
     global _ra_count
@@ -886,29 +1002,15 @@ def send_ra():
 
     if IS_WINDOWS:
         try:
-            from scapy.all import (
-                IPv6, ICMPv6ND_RA, ICMPv6NDOptPrefixInfo,
-                ICMPv6NDOptSrcLLAddr, sendp, Ether
-            )
-            pkt = (Ether(dst='33:33:00:00:00:01') /
-                   IPv6(dst='ff02::1', hlim=255) /
-                   ICMPv6ND_RA(M=1, O=1, routerlifetime=lifetime) /
-                   ICMPv6NDOptPrefixInfo(
-                       prefixlen=64, L=1, A=1,
-                       validlifetime=7200, preferredlifetime=3600,
-                       prefix=prefix) /
-                   ICMPv6NDOptSrcLLAddr(
-                       lladdr=':'.join(f'{b:02x}' for b in mac)))
-            sendp(pkt, iface=_scapy_iface, verbose=False)
-            vprint(f'  [RA#{_ra_count}] 通过 Scapy 向 ff02::1 发送，网卡 '
-                   f'{_scapy_iface} (prefix={prefix}/64)')
-        except ImportError:
-            print('[!] 未安装 Scapy —— 无法发送 RA。')
-            print('    pip install scapy  +  从 npcap.com 安装 Npcap')
-            print('    仍请触发「测试互联网连接」。')
+            _send_ra_windows(ra)
+            vprint(f'  [RA#{_ra_count}] 已通过原始 ICMPv6 套接字发送 {len(ra)}B RA to '
+                   f'ff02::1%{_ifname} (M=1 O=1 prefix={prefix}/64 '
+                   f'router_lifetime={lifetime})')
+        except PermissionError:
+            print('[!] 原始套接字被拒绝，请以管理员身份运行。')
             return False
-        except Exception as e:
-            print(f'[!] RA 发送失败: {e}')
+        except OSError as e:
+            print(f'[!] 在 {_ifname} 上发送 RA 失败：{e}')
             return False
     else:
         s = None

@@ -308,14 +308,7 @@ def main():
     print()
 
     if IS_WINDOWS:
-        print('  [*] 检查依赖...')
-        try:
-            import scapy  # noqa: F401
-            print('      Scapy：正常')
-        except ImportError:
-            print('      Scapy：未安装')
-            print('      安装：pip install scapy  +  从 npcap.com 安装 Npcap')
-            print('      缺少 Scapy 时将跳过 RA 发送。')
+        print('  [*] RA 将使用原始 ICMPv6 套接字发送（需管理员权限，无需 Npcap / Scapy）')
         print()
 
     target_ip = get_target_ip()

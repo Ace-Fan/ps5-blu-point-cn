@@ -48,9 +48,23 @@ https://github.com/user-attachments/assets/3fa6a87e-b61e-4d9c-bab6-b09c4fc2942c
 | 电脑与 PS5 分属不同网段（路由器 DHCPv6 中继） | `sudo python3 exploit.py --relay --target-ip <PS5的IPv4>` |
 | 查看检测到的网卡与默认路由 | `python3 poc.py --list-ifaces` |
 
-Windows（管理员 PowerShell，需 Scapy + Npcap）：`python exploit.py --ifindex 2`，其余参数一致。
+Windows（管理员 PowerShell，无需 Scapy / Npcap）：`python exploit.py --ifindex 2`，其余参数一致。
 
-随后在 PS5 上触发 **「测试互联网连接」**。
+**Windows 一键版 `PS5Jail.exe`**（根目录，9.5 MB，内置 Python，无需安装 Python、Scapy 或 Npcap；首次运行在弹出的防火墙提示中允许）：
+
+```bat
+PS5Jail.exe --firmware 11.60                            :: 常驻监听：自动检测 PS5 IP，开机自动越狱 + 自动加载（已越狱则跳过）
+PS5Jail.exe --verify                                    :: 只检查 9021 是否开放
+PS5Jail.exe --autoload                                  :: 手动加载 PS5 上的 payload
+PS5Jail.exe --firmware 11.60 --once
+PS5Jail.exe --firmware 11.60 --target-ip 192.168.0.108  :: 可选：手动指定 PS5 IP
+```
+
+默认无需填写 PS5 的 IP：程序会在所选网卡的同网段内用 ARP（Windows `SendARP`，无需 Npcap）扫描主机，优先识别 **Sony MAC 前缀** 或 **9021 端口开放** 的设备并记住（`%USERPROFILE%\.rejail_target`）；PS5 未开机时会启动后每 5 秒自动重新扫描等待，PS5 换 IP 也会自动更新。网段内有多台设备时启动时会列出编号供选择。`--target-ip` 仅作手动覆盖（显式指定后不再自动扫描）。网卡用 `--iface auto` 时优先选有 IPv4 的非默认路由有线网卡（避开 Wi-Fi 与虚拟网卡）。若 PS5 是手动 IP（例如 PS5 `192.168.0.108`、网关 `192.168.0.100`），则 Windows 直连网卡配成同一网段（如 `192.168.0.100/24`），DNS/默认网关可留空。
+
+源码构建：Windows 上运行 `build_win.bat`；或在 macOS 上用 CrossOver Wine 构建（本仓库 exe 即用 CrossOver Wine 交叉打包）。
+
+随后直接开启 PS5 即可（到登录界面即会自动触发）。
 
 | 参数 | 说明 |
 |------|------|
@@ -123,7 +137,7 @@ sudo python3 exploit.py --relay --target-ip <PS5的IPv4> --iface <本机网卡>
 
 ## 用法
 
-所有工具均需 root/管理员权限以创建原始 ICMPv6 套接字（发送 RA）。Linux/macOS 使用 `sudo`；Windows 以管理员 PowerShell 运行，并安装 [Scapy](https://scapy.readthedocs.io/) + [Npcap](https://npcap.com/)。
+所有工具均需 root/管理员权限以创建原始 ICMPv6 套接字（发送 RA）。Linux/macOS 使用 `sudo`；Windows 以管理员 PowerShell 运行（走原始 ICMPv6 套接字，无需 Scapy / Npcap）。
 
 所有工具共用同一套网络参数（`--iface auto`、`--ifindex`、`--target-ip`、`--ra-prefix`、`--router-lifetime`、`--arp-scan`、`--relay`、`--list-ifaces`）。
 
@@ -190,7 +204,7 @@ Get-NetAdapter | Format-Table Name, InterfaceIndex, Status, LinkSpeed
 
 - Python 3.8+
 - Linux / macOS / Windows：需 root / 管理员权限以发送原始 ICMPv6 套接字（`sudo`）；Linux/macOS 无需额外 Python 包
-- Windows：[Scapy](https://scapy.readthedocs.io/)（`pip install scapy`）、[Npcap](https://npcap.com/)
+- Windows：以管理员身份运行即可，无需额外 Python 包或 Npcap；若直连 PS5 的网卡禁用了 IPv6，请在适配器属性中启用（发送 RA 需要链路本地 IPv6 地址）
 - 路由器 LAN 模式：PS5 与主机处于同一二层域（交换机、路由器 LAN 口或 Wi-Fi）；跨网段模式：路由器需配置 DHCPv6 中继
 
 ## 工作原理
