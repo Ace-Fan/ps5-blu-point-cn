@@ -93,7 +93,7 @@ def choose_interface(iface_arg, ifindex_arg, target_ip, no_prompt=False,
     import netenv
     ifaces = []
     try:
-        ifaces = [i for i in netenv.list_interfaces() if i.get('active', True)]
+        ifaces = netenv.list_interfaces(include_down=True) or []
     except Exception as e:
         print('  ! 网卡枚举失败：%s' % e)
 
@@ -161,7 +161,7 @@ def choose_interface(iface_arg, ifindex_arg, target_ip, no_prompt=False,
     out = default_idx if default_idx is not None else auto_idx
 
     if ifaces:
-        print('\n  检测到的活动网卡：')
+        print('\n  检测到的网卡（含未连接/已拔出）：')
         for n, i in enumerate(ifaces, 1):
             mark = ''
             if out is not None and str(i.get('index')) == str(out):
@@ -170,9 +170,12 @@ def choose_interface(iface_arg, ifindex_arg, target_ip, no_prompt=False,
                     mark = '   <-- 默认（上次选择）'
                 else:
                     mark = '   <-- 默认（auto）'
-            print('    %d) %-14s idx=%-4s IPv4=%-16s LL6=%s%s' % (
+            state = ''
+            if i.get('active') is False:
+                state = ' [%s]' % (i.get('media') or i.get('status') or '未连接')
+            print('    %d) %-14s idx=%-4s IPv4=%-16s LL6=%s%s%s' % (
                 n, i.get('name'), i.get('index'),
-                i.get('ipv4') or '-', i.get('link_local') or '-', mark))
+                i.get('ipv4') or '-', i.get('link_local') or '-', state, mark))
 
     try:
         interactive = sys.stdin is not None and sys.stdin.isatty()
@@ -218,6 +221,8 @@ def choose_interface(iface_arg, ifindex_arg, target_ip, no_prompt=False,
                 save_iface(chosen['index'])
                 print('  已选择网卡：%s（idx=%s，已记住）' % (
                     chosen.get('name'), chosen.get('index')))
+                if chosen.get('active') is False:
+                    print('  ! 该网卡当前未连接/网线被拔出，请插好连接 PS5 的网线；程序会自动等待网卡就绪')
                 return 'auto', chosen['index']
         print('  无效选择：%s（请输入 1-%d，或 a=自动）' % (raw, len(ifaces)))
 
@@ -284,7 +289,7 @@ def _iface_subnet(iface_info):
 def get_iface_info(ifindex=None, iface=None):
     try:
         import netenv
-        ifaces = [i for i in netenv.list_interfaces() if i.get('active', True)]
+        ifaces = netenv.list_interfaces(include_down=True) or []
     except Exception:
         return None
     if ifindex is not None:
@@ -780,6 +785,10 @@ def daemon_loop(args):
             now = time.time()
             if now - last_scan >= 5.0:
                 last_scan = now
+                _info = get_iface_info(getattr(args, 'ifindex', None),
+                                       getattr(args, 'iface', None))
+                if _info:
+                    args.iface_info = _info
                 pick = pick_ps5_candidate(
                     detect_ps5_candidates(getattr(args, 'iface_info', None)))
                 if pick:
@@ -797,12 +806,16 @@ def daemon_loop(args):
             if state != 'offline':
                 log('PS5 offline (target %s), waiting for boot... 若 PS5 IP 变了请用 --target-ip 指定' % args.target_ip)
                 state = 'offline'
-            if not explicit_target and getattr(args, 'iface_info', None):
+            if not explicit_target:
                 now = time.time()
                 if now - last_scan >= 5.0:
                     last_scan = now
+                    _info = get_iface_info(getattr(args, 'ifindex', None),
+                                           getattr(args, 'iface', None))
+                    if _info:
+                        args.iface_info = _info
                     pick = pick_ps5_candidate(
-                        detect_ps5_candidates(args.iface_info))
+                        detect_ps5_candidates(getattr(args, 'iface_info', None)))
                     if pick and pick['ip'] != args.target_ip:
                         log('PS5 IP 已变化：%s -> %s' % (args.target_ip, pick['ip']))
                         args.target_ip = pick['ip']

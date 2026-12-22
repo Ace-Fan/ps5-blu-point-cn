@@ -175,8 +175,8 @@ def _prefix_from_ipv6(cidr):
 
 # ─── 网卡发现 ─────────────────────────────────────────
 
-def list_interfaces():
-    """返回描述本机网卡的字典列表。"""
+def list_interfaces(include_down=False):
+    """返回描述本机网卡的字典列表；include_down=True 时包含未连接/禁用的网卡。"""
     out = []
     try:
         idx_by_name = {name: idx for idx, name in socket.if_nameindex()}
@@ -262,8 +262,9 @@ def list_interfaces():
                                     info['ipv6_prefixes'].append(p)
             out.append(info)
     elif IS_WINDOWS:
+        status_filter = '' if include_down else ' | Where-Object Status -eq Up'
         ps = (
-            'Get-NetAdapter | Where-Object Status -eq Up | ForEach-Object { '
+            'Get-NetAdapter' + status_filter + ' | ForEach-Object { '
             '$a=$_; $ipv4=(Get-NetIPAddress -InterfaceIndex $a.InterfaceIndex '
             '-AddressFamily IPv4 -ErrorAction SilentlyContinue | '
             'Select-Object -First 1); '
@@ -271,7 +272,8 @@ def list_interfaces():
             '-AddressFamily IPv6 -ErrorAction SilentlyContinue); '
             '[PSCustomObject]@{Name=$a.Name;Index=$a.InterfaceIndex;'
             'Mac=$a.MacAddress;IPv4=$ipv4.IPAddress;'
-            'Prefix=$ipv4.PrefixLength;IPv6=@($ipv6.IPAddress)} } '
+            'Prefix=$ipv4.PrefixLength;IPv6=@($ipv6.IPAddress);'
+            'Status=$a.Status;Media=$a.MediaConnectionState} } '
             '| ConvertTo-Json -Compress'
         )
         text = _run(['powershell', '-Command', ps], timeout=10)
@@ -290,11 +292,15 @@ def list_interfaces():
                         p = _prefix_from_ipv6(f'{addr}/64')
                         if p and p not in prefixes:
                             prefixes.append(p)
+                status = d.get('Status') or ''
+                media = d.get('Media') or ''
                 out.append({
                     'name': d.get('Name'), 'index': d.get('Index'),
                     'ipv4': d.get('IPv4'), 'prefixlen': d.get('Prefix'),
                     'mac': _norm_mac(d.get('Mac')), 'link_local': ll,
-                    'ipv6_prefixes': prefixes, 'active': True,
+                    'ipv6_prefixes': prefixes,
+                    'active': status.lower() == 'up',
+                    'status': status, 'media': media,
                 })
         except Exception:
             pass
