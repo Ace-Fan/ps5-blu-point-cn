@@ -54,7 +54,7 @@ Windows（管理员 PowerShell，需 Scapy + Npcap）：`python exploit.py --ifi
 
 | 参数 | 说明 |
 |------|------|
-| `--firmware 版本` | PS5 系统版本（默认 `11.60`）。**必须与 PS5 实际系统版本一致**，例如 11.60 用 `--firmware 11.60`，13.60 用 `--firmware 13.60`；版本不匹配会导致利用链崩溃或关机 |
+| `--firmware 版本` | PS5 系统版本（默认启动时交互式询问并记住上次选择；`--firmware` 可跳过询问直接指定，如 `--firmware 11.60`、`--firmware 13.60`）。**必须与 PS5 实际系统版本一致**；版本不匹配会导致利用链崩溃或关机 |
 | `--iface auto` *(默认)* | 选择默认路由网卡；也可指定任意名称（`en0`、`eth0`、`Ethernet 7`） |
 | `--ifindex N` | 网卡索引（Windows：来自 `Get-NetAdapter`） |
 | `--target-ip IP` | 覆盖 PS5 IPv4 自动发现 |

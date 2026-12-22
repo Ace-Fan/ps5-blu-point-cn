@@ -3,6 +3,9 @@
 #
 # 默认前台常驻监听：保持终端开着即可。PS5 每次开机/重启（9021 关闭并重新上线）
 # 会自动重新监听并越狱，不用重跑脚本；成功后待命。Ctrl-C 退出并停止监听。
+# 若启动时 PS5 已是越狱状态（9021 开放），则不重复越狱、也不重复自动加载，直接待命。
+# 固件版本：未传 --firmware 时启动会列出支持的版本并提示输入（回车用上次/默认 11.60），
+#           选择会记住在项目目录 .rejail_firmware；非交互环境自动用上次/默认值。
 #
 # 用法：
 #   ./rejail.sh                # 前台常驻（默认）：保持终端开着即可。
@@ -34,7 +37,9 @@ set -uo pipefail
 PROJECT_DIR="/Users/songwufan/ps5-blu-point"
 IFACE="en5"
 TARGET_IP="10.77.0.2"
-FIRMWARE="11.60"
+FIRMWARE=""
+FIRMWARE_FROM_ARG=0
+FW_STATE="$PROJECT_DIR/.rejail_firmware"
 TIMEOUT=""
 MODE="resident"
 LOG=""
@@ -56,7 +61,7 @@ while [[ $# -gt 0 ]]; do
         --log)        LOG="$2"; shift 2 ;;
         --iface)      IFACE="$2"; shift 2 ;;
         --target-ip)  TARGET_IP="$2"; shift 2 ;;
-        --firmware)   FIRMWARE="$2"; shift 2 ;;
+        --firmware)   FIRMWARE="$2"; FIRMWARE_FROM_ARG=1; shift 2 ;;
         --pm)         PAYLOAD_MANAGER="$2"; shift 2 ;;
         --no-pm)      PM_ENABLE=0; shift ;;
         --autoload)   MODE="autoload"; shift ;;
@@ -82,6 +87,54 @@ fi
 ok()   { printf '  %s✓%s %s\n' "$G" "$N" "$*"; }
 bad()  { printf '  %s✗%s %s\n' "$R" "$N" "$*"; }
 warn() { printf '  %s!%s %s\n' "$Y" "$N" "$*"; }
+
+# 列出已收录 relapse 偏移的完整越狱固件版本（从代码动态读取，避免手写清单过时）
+supported_firmwares() {
+    "$PY" - <<'PY' 2>/dev/null
+import sys
+sys.path.insert(0, '.')
+from chains.relapse_offsets import RELAPSE_OFFSETS
+print(' '.join(sorted(RELAPSE_OFFSETS, key=lambda v: tuple(int(x) for x in v.split('.')))))
+PY
+}
+
+# 启动时确定固件版本：--firmware 显式指定则直接用；否则交互式询问（记住上次选择）
+choose_firmware() {
+    if (( FIRMWARE_FROM_ARG )); then
+        echo "  固件版本：${FIRMWARE}（来自 --firmware）"
+        return
+    fi
+    local versions saved default fw
+    versions=$(supported_firmwares)
+    [[ -n "$versions" ]] || versions="7.00 7.01 7.20 7.40 7.60 7.61 8.00 8.20 8.40 8.60 9.00 9.20 9.40 9.60 10.00 10.01 10.20 10.40 10.60 11.00 11.20 11.40 11.60 12.00 12.02 12.20 12.40 12.60 12.70 13.00 13.20 13.40 13.42 13.60"
+    saved=""
+    [[ -f "$FW_STATE" ]] && saved=$(tr -d ' \t\r\n' < "$FW_STATE" 2>/dev/null)
+    default="${saved:-11.60}"
+    if [[ " $versions " != *" $default "* ]]; then default="11.60"; fi
+
+    if [[ ! -t 0 ]]; then
+        FIRMWARE="$default"
+        echo "  固件版本：${FIRMWARE}（非交互终端，使用默认/上次选择；可用 --firmware 指定）"
+        return
+    fi
+
+    echo
+    echo "  本工具支持完整越狱的固件版本："
+    echo "  $versions"
+    echo "  （13.40/13.42 暂缺 SPRX 转储，可能不可用；版本须与 PS5「设置→系统→系统软件」一致）"
+    while :; do
+        read -r -p "  请输入 PS5 固件版本 [回车默认 ${default}]: " fw || fw=""
+        fw=$(printf '%s' "$fw" | tr -d ' \t\r\n')
+        [[ -z "$fw" ]] && fw="$default"
+        if [[ " $versions " == *" $fw "* ]]; then
+            FIRMWARE="$fw"
+            break
+        fi
+        echo "  ${Y}未收录的固件版本：${fw}${N}（请从上面的列表中选择）"
+    done
+    echo "$FIRMWARE" > "$FW_STATE" 2>/dev/null || true
+    echo "  已选择固件版本：${FIRMWARE}（已记住，下次回车即可）"
+}
 
 # TCP 端口探测（用 python 的 socket，macOS/Linux 通用）
 port_open() {
@@ -205,9 +258,9 @@ daemon_loop() {
     echo "================================================================"
     echo "  PS5 自动越狱（前台常驻）  固件 ${FIRMWARE} | ${IFACE} → ${TARGET_IP}"
     echo "  保持本终端开着：PS5 每次开机/重启后自动重新监听并越狱。"
-    echo "  触发：在 PS5 上点「设置 → 网络 → 测试互联网连接」。Ctrl-C 退出。"
+    echo "  PS5 开机后在登录界面即可自动触发，无需在 PS5 上手动操作。Ctrl-C 退出。"
     echo "================================================================"
-    local state="wait" log resp rc ok9021 pm_pushed=0
+    local state="wait" log resp rc ok9021 pm_pushed=0 first_check=1
     while :; do
         # rootd 必须可用（开机早期可能还没起来）
         if ! "$PY" ps5ctl.py ping 2>/dev/null | grep -q '"ok": true'; then
@@ -222,7 +275,13 @@ daemon_loop() {
         # 已越狱 → 待命，直到 9021 关闭（PS5 重启/断电）
         if port_open "$TARGET_IP" 9021; then
             if [[ "$state" != "jailed" ]]; then
-                dlog "9021 开放，PS5 已越狱，待命中"
+                if (( first_check )); then
+                    dlog "9021 开放，PS5 已是越狱状态 —— 跳过重复越狱与重复加载，直接待命"
+                    pm_pushed=1
+                    first_check=0
+                else
+                    dlog "9021 开放，PS5 已越狱，待命中"
+                fi
                 state="jailed"
             fi
             if (( pm_pushed == 0 )); then
@@ -249,6 +308,7 @@ daemon_loop() {
         # 清掉上一轮残留
         "$PY" ps5ctl.py stop >/dev/null 2>&1 || true
         pm_pushed=0
+        first_check=0
 
         log="/tmp/ps5_auto_$(date +%Y%m%d_%H%M%S).log"
         resp=$("$PY" ps5ctl.py run exploit.py --log "$log" -- \
@@ -260,7 +320,7 @@ daemon_loop() {
         fi
         state="running"
         dlog "PS5 在线，已启动监听（日志 ${log}）"
-        echo "      ${Y}请在 PS5 上点：设置 → 网络 → 测试互联网连接${N}"
+        echo "      ${Y}等待 PS5 开机后自动触发（登录界面即可，无需手动操作）${N}"
 
         watch_exploit "$log"; rc=$?
         case "$rc" in
@@ -306,7 +366,8 @@ daemon_loop() {
 
 # ── 模式分发：常驻守护相关 ──────────────────────────────────
 case "$MODE" in
-    resident|daemon) daemon_loop ;;
+    resident|daemon) choose_firmware; daemon_loop ;;
+    once) choose_firmware ;;
     autoload) autoload_payloads; exit $? ;;
 esac
 
@@ -334,7 +395,7 @@ fi
 
 # 安全阀：PS5 已越狱时不再重放利用链（已改过的内核上重放极易死机）
 if port_open "$TARGET_IP" 9021; then
-    warn "9021 已开放 —— PS5 当前已是越狱状态，跳过重新利用（避免在已改内核上重放）"
+    warn "9021 已开放 —— PS5 当前已是越狱状态，跳过重新利用与自动加载（不重复越狱/加载）"
     echo
     if verify; then exit 0; else exit 1; fi
 fi
@@ -361,7 +422,7 @@ ok "路由保护已内置：网关置 0.0.0.0 + 删除 $IFACE 默认路由，不
 # ── 2. 等待 PS5 触发（实时输出关键节点）─────────────────────
 echo
 echo "${B}[2/4] 等待 PS5 触发${N}"
-echo "      ${Y}请现在在 PS5 上点：设置 → 网络 → 测试互联网连接${N}"
+echo "      ${Y}等待 PS5 开机后自动触发（登录界面即可，无需在 PS5 上手动操作）${N}"
 echo "      超时 ${TIMEOUT}s（Ctrl-C 可中止，监听会保留）"
 echo
 
@@ -433,7 +494,7 @@ case "$result" in
         ;;
     timeout)
         bad "等待超时（${TIMEOUT}s 内日志未出现 RELAPSE: DONE）"
-        echo "    排查：PS5 是否点了「测试互联网连接」？网络设置是否仍是自动(DHCP)？"
+        echo "    排查：PS5 网络设置是否仍是自动(DHCP)？PS5 是否已开机并完成网络初始化？"
         echo "    日志尾部："
         tail -n 8 "$LOG" 2>/dev/null | sed 's/^/      /'
         "$PY" ps5ctl.py stop >/dev/null 2>&1 || true

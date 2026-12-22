@@ -6,6 +6,7 @@ __pycache__/
 *.swo
 *~
 .DS_Store
+.rejail_firmware
 .claude/
 memory/
 scratch/
