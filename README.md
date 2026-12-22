@@ -53,16 +53,24 @@ Windows（管理员 PowerShell，无需 Scapy / Npcap）：`python exploit.py --
 **Windows 一键版 `PS5Jail.exe`**（根目录，9.5 MB，内置 Python，无需安装 Python、Scapy 或 Npcap；首次运行在弹出的防火墙提示中允许）：
 
 ```bat
-PS5Jail.exe --firmware 11.60                            :: 常驻监听：自动检测 PS5 IP，开机自动越狱 + 自动加载（已越狱则跳过）
-PS5Jail.exe --verify                                    :: 只检查 9021 是否开放
-PS5Jail.exe --autoload                                  :: 手动加载 PS5 上的 payload
-PS5Jail.exe --firmware 11.60 --once
-PS5Jail.exe --firmware 11.60 --target-ip 192.168.0.108  :: 可选：手动指定 PS5 IP
+PS5Jail.exe :: 常驻监听：输入 PS5 IP 并选网卡后，开机自动越狱 + 自动加载（已越狱则跳过）
+PS5Jail.exe --firmware 11.60
+PS5Jail.exe --verify
+PS5Jail.exe --autoload
+PS5Jail.exe --once
+PS5Jail.exe --target-ip 192.168.0.108 :: 可选：直接指定 PS5 IP
 ```
 
-直接双击启动时，程序会先提示**手动输入 PS5 的 IPv4 地址**（直接回车 = 沿用上次记住的 IP，首次可留空=自动扫描网段用 ARP（Windows `SendARP`，无需 Npcap）寻找 Sony MAC 或 9021 开放的设备）；拿到 IP 后按所在网段自动匹配直连网卡作为默认项并列出所有网卡（含未连接/网线被拔出的适配器，可输入编号手动选择），回车用默认；非交互参数模式（如脚本调用）则直接自动选网卡。检测到的 IP 会记住（`%USERPROFILE%\.rejail_target`）；PS5 未开机时会每 5 秒自动重新扫描等待，换 IP 也会自动更新。网段内有多台设备时启动时会列出编号供选择。`--target-ip` 仅作手动覆盖（显式指定后不再自动扫描）。网卡用 `--iface auto` 时优先选有 IPv4 的非默认路由有线网卡（避开 Wi-Fi 与虚拟网卡）；若用 `--target-ip` 指定了 PS5 IP，会按该 IP 所在网段自动匹配网卡并跳过选择提示（仍可用 `--iface/--ifindex` 强制指定）。若 PS5 是手动 IP（例如 PS5 `192.168.0.108`、网关 `192.168.0.100`），则 Windows 直连网卡配成同一网段（如 `192.168.0.100/24`），DNS/默认网关可留空。
+启动流程（双击 / 无参数）：
 
-源码构建：Windows 上运行 `build_win.bat`；或在 macOS 上用 CrossOver Wine 构建（本仓库 exe 即用 CrossOver Wine 交叉打包）。
+1. **输入 PS5 IPv4**（在 PS5「设置 → 网络 → 连接状态」查看）。直接回车 = 沿用上次记住的 IP；首次没有记录时直接回车 = 自动扫描网段（Windows `SendARP`，无需 Npcap），按 Sony MAC 前缀或 9021 端口识别。
+2. **选择网卡**：按 PS5 IP 所在网段自动匹配有线直连网卡作为默认项，并列出全部网卡（含未连接/网线被拔出的适配器，标注 `[Disconnected]`，仍可输入编号选择）。直接回车用默认；选中未连接的网卡会提示插线并等待其就绪。
+3. **选择固件版本**：列出支持的版本，默认沿用上次选择，输入编号或直接回车即可；`--firmware` 可跳过询问。
+4. 进入常驻监听：PS5 开机或重新联网即自动越狱并加载 payload；已越狱（9021 已开放）则跳过，不再重复越狱。PS5 离线期间每 5 秒重扫网段，IP 变化会自动更新。
+
+记忆位置：`%USERPROFILE%\.rejail_target`（IP）、`.rejail_iface`（网卡）、`.rejail_firmware`（固件）。参数 `--target-ip` / `--iface` / `--ifindex` / `--firmware` 可覆盖对应选择；`--no-prompt` 跳过所有交互（全自动）。网段内发现多台设备时启动时会列出编号供选择。若 PS5 使用手动 IP（例如 PS5 `192.168.0.108`），把 Windows 直连网卡配成同一网段（如 `192.168.0.100/24`），DNS/默认网关可留空。
+
+源码构建：Windows 上运行 `build_win.bat`（需 `payloads/` 与 `external/` 目录）；macOS 上可用 CrossOver Wine 交叉打包（本仓库 exe 即如此构建）。`PS5Jail.exe` 是发布附件，不入版本库。
 
 随后直接开启 PS5 即可（到登录界面即会自动触发）。
 
@@ -159,7 +167,7 @@ sudo python3 vuln_test.py --test overflow
 python vuln_test.py --ifindex 2
 ```
 
-随后在 PS5 上触发 **「测试互联网连接」**。
+随后开启 PS5 即可（开机联网即会发送 DHCPv6 Solicit；也可手动触发「测试互联网连接」）。
 
 ### 概念验证 RCE
 
@@ -174,7 +182,7 @@ sudo python3 poc.py -v          # 详细数据包 / RA 日志
 python poc.py --ifindex 2
 ```
 
-随后在 PS5 上触发 **「测试互联网连接」**。
+随后开启 PS5 即可（开机联网即会发送 DHCPv6 Solicit；也可手动触发「测试互联网连接」）。
 
 ### 完整利用
 
@@ -186,7 +194,7 @@ sudo python3 exploit.py --firmware 9.00
 sudo python3 exploit.py --dry-run   # GOT 泄露后停止，打印库基址
 ```
 
-随后在 PS5 上触发 **「测试互联网连接」**。从首个 Solicit 到完成约需 16 秒。
+随后开启 PS5 即可（开机联网即会发送 DHCPv6 Solicit；也可手动触发「测试互联网连接」）。从首个 Solicit 到完成约需 16 秒。
 
 ### 查找网卡
 
