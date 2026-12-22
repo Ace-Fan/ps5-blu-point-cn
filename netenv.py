@@ -980,11 +980,13 @@ def _send_ra_windows(ra):
                              socket.IPV6_MULTICAST_IF, _ifindex)
             except OSError:
                 pass
-        # 绑定源地址（scope ID 指定出接口），保证伪首部与内核实际源地址一致
+        # 绑定源地址（scope ID 指定出接口），保证伪首部与内核实际源地址一致。
+        # Windows 原始 ICMPv6 套接字常返回 WinError 10049，此时系统仍会用
+        # 本网卡链路本地地址作为源地址发包，静默回退即可。
         try:
             s.bind((src, 0, 0, _scopeid or 0))
-        except OSError as e:
-            print(f'  [NET] RA 绑定源地址 {src}%{_scopeid} 失败：{e}；改由系统选择源地址', flush=True)
+        except OSError:
+            pass
         pkt = bytearray(ra)
         pkt[2:4] = b'\x00\x00'
         csum = _icmpv6_checksum(src, 'ff02::1', bytes(pkt))
