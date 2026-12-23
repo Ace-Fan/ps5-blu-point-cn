@@ -114,7 +114,12 @@ def ensure_admin(skip_elevation=False):
     返回 False —— 用户取消了 UAC 提权或启动失败。
     """
     if not IS_WINDOWS:
-        return True
+        if is_admin() or skip_elevation:
+            return True
+        print('  [*] 需要 ROOT 权限才能发送原始 ICMPv6 报文（当前用户：%s）。'
+              % (os.environ.get('USER') or os.environ.get('LOGNAME') or 'unknown'),
+              flush=True)
+        return False
     if is_admin():
         return True
     if skip_elevation or os.environ.get('PS5JAIL_ELEVATED') == '1':

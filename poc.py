@@ -266,7 +266,9 @@ def main():
         if _st is None:
             return 0
         if _st is False:
-            print('  ! 需要管理员权限（UAC 已取消），请重新运行并在弹窗中点击「是」。')
+            print('  ! 需要管理员或 ROOT 权限才能发送原始 ICMPv6 报文：'
+                  'Windows 请右键「以管理员身份运行」（UAC 弹窗点「是」），'
+                  'Linux/macOS 请用 sudo / ROOT 身份运行。')
             return 1
     parser = argparse.ArgumentParser(
         description='PS5 DHCPv6 预认证 RCE 概念验证')
