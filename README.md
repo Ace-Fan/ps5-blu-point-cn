@@ -1,5 +1,7 @@
 # PS5 Blu-Point（DHCPv6 预认证远程代码执行）
 
+> **作者：** 品技论坛 - songwufan　**QQ：** 396989406
+
 针对 PlayStation 5 的预认证远程代码执行利用链，漏洞位于 `libSceNet.sprx` 的 DHCPv6 客户端。只需处于同一局域网，无需用户交互，PS5 发起网络连接时即可触发。
 
 https://github.com/user-attachments/assets/3fa6a87e-b61e-4d9c-bab6-b09c4fc2942c
@@ -224,6 +226,11 @@ Get-NetAdapter | Format-Table Name, InterfaceIndex, Status, LinkSpeed
 5. **TCP 跳板** —— ROP 打开 TCP 监听端口，接受连接并读取下一阶段载荷
 6. **KASLR 泄露** —— 路由套接字技巧泄露内核返回地址
 7. **Relapse** —— AIO multi-wait mode-0 UAF、sysctl OID 破坏、内核读写、提权、kexp + elfldr 启动
+
+## 作者
+
+- 品技论坛 - songwufan
+- QQ：396989406
 
 ## 致谢
 

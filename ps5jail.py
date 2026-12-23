@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""PS5 auto jailbreak tool for Windows exe (also runs from source)."""
+"""PS5 auto jailbreak tool for Windows exe (also runs from source).
+
+Author: 品技论坛-songwufan  QQ 396989406
+"""
 
 import argparse
 import ctypes
@@ -18,6 +21,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_FW = '11.60'
+VERSION = '1.0.0'
+AUTHOR = '品技论坛-songwufan  QQ 396989406'
 
 
 def resource_path(rel):
@@ -771,6 +776,7 @@ def run_once(args):
 
 def daemon_loop(args):
     print('=' * 64, flush=True)
+    print('  PS5Jail v%s  by %s' % (VERSION, AUTHOR), flush=True)
     print('  PS5 auto jail  firmware=%s  %s -> %s' %
           (args.firmware, args.iface, args.target_ip or 'auto-detect'), flush=True)
     print('  Keep this window open. Ctrl-C to quit.', flush=True)
@@ -899,7 +905,8 @@ def main():
         print('  ! 需要管理员权限才能发送原始 ICMPv6 报文（UAC 已取消）。'
               '请重新运行并在弹窗中点击「是」。')
         return 1
-    ap = argparse.ArgumentParser(description='PS5 auto jailbreak tool')
+    ap = argparse.ArgumentParser(
+        description='PS5 auto jailbreak tool v%s by %s' % (VERSION, AUTHOR))
     ap.add_argument('--firmware', default=None, help='PS5 firmware, e.g. 11.60')
     ap.add_argument('--no-prompt', action='store_true', help='do not ask firmware')
     ap.add_argument('--iface', default=None,

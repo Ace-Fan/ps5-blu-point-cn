@@ -17,6 +17,7 @@ if not exist payloads\pldmgr_v0.6.6.elf (
 py -3 -m pip install --upgrade pip
 py -3 -m pip install pyinstaller
 py -3 -m PyInstaller --noconfirm --clean --onefile --console --uac-admin --name PS5Jail ^
+  --version-file version_info.txt ^
   --add-data "payloads;payloads" ^
   --add-data "external;external" ^
   --hidden-import auto_load --hidden-import exploit --hidden-import poc ^
