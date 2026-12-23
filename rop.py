@@ -373,12 +373,17 @@ class Rop:
         self.pop_rcx(0)             # mode = 0 → R10
         self.qw(self.LK_base + LK['clean_syscall'])
 
-    def _halt_sleep_loop(self):
-        """Old finite usleep park loop (fallback after repeated EINTR).
+    def halt(self):
+        """Park this ROP thread even if a signal interrupts usleep().
 
-        usleep(0x7FFFFFFF) is only ~35m47s, and when it returns the chain
-        words below RSP were overwritten by usleep's own stack frame, so the
-        loop only works if the caller never actually wakes up.
+        LC_PIVOT loads RSP from [RDI+0x38], then pops RDI and returns. Its
+        fake frame below resets RSP to the qword before the sleep sequence;
+        the pop consumes that qword and ret enters the sequence again.
+
+        （与上游 Gl0ttis/ps5-blu-point 的 halt 修复保持一致：无论 usleep 因
+        信号中断还是定时器到期返回，都会经 pivot 假帧重新进入睡眠序列，
+        线程永远不会跑到被 usleep 栈帧覆盖的 ROP 字——11.60/13.20 停机
+        ~35 分钟死机的通用修复。）
         """
         dummy_off = self.pos()
         self.nop()
@@ -390,123 +395,8 @@ class Rop:
         frame_off = self.zeros(0x40)
         self.set(frame_slot, self.addr(frame_off))
         self.set(frame_off + 0x38, self.addr(dummy_off))
-        return dummy_off, frame_off
-
-    def _park_copy(self, n_blocks):
-        """Emit one pipe-park cycle.
-
-        pipe2() -> load fd pair -> patch every read block's fd operand ->
-        N x read(fd, &byte, 1) -> fallback usleep -> on wake pivot frame.
-        Returns (frame_off, frame_slot_off): frame[+0x38] is the wake target
-        and must be patched by the caller; frame_slot_off is the offset of
-        the pop_rdi operand patched to frame_off.
-        """
-        fd_patch = []
-        byte_patch = []
-        store_slots = []
-        block_slots = []
-
-        self.align()
-        slot = self.pos() + 8
-        self.pop_rdi(0); self.pop_rsi(0); self.call_lk('pipe2')
-        fd_patch.append(slot)
-        # rax = *(u64*)fd_slot = fd_rd | (fd_wr << 32); low 32 bits = fd_rd
-        slot = self.pos() + 8
-        self.pop_rdi(0)
-        self.qw(self._lc(LC_LOAD_RDI))
-        fd_patch.append(slot)
-
-        # Copy that qword into every block's POP_RDI operand at runtime.
-        for _ in range(n_blocks):
-            store_slots.append(self.pos() + 8)
-            self.pop_rdi(0)
-            self.qw(self._lc(LC_STORE))
-
-        for _ in range(n_blocks):
-            self.align()
-            self.qw(self._lc(LC_POP_RDI))
-            op = self.pos(); self.qw(0)
-            block_slots.append(op)
-            if LC_POP_RDX is not None:
-                byte_patch.append(self.pos() + 8)
-                self.pop_rsi(0)
-                self.pop_rdx(1)
-            else:
-                # 5.xx: pop_rdx clobbers RSI, so set RDX before RSI
-                self.pop_rdx(1)
-                byte_patch.append(self.pos() + 8)
-                self.pop_rsi(0)
-            self.call_lk('read')
-
-        for slot, op in zip(store_slots, block_slots):
-            self.set(slot, self.addr(op))
-
-        # Fallback when all read blocks returned EINTR: usleep briefly, then
-        # wake via the pivot frame (the frame sits above RSP, so usleep's own
-        # stack frame cannot clobber it).
-        self.align()
-        self.sleep(0x7FFFFFFF)
-        frame_slot = self.pos() + 8
-        self.pop_rdi(0)
-        self.pivot()
-        frame_off = self.zeros(0x40)
-        self.set(frame_slot, self.addr(frame_off))
-
-        fd_slot = self.pos(); self.qw(0)      # pipe2 writes [rd, wr] here
-        byte_slot = self.pos(); self.qw(0)    # 1-byte read buffer
-        for slot in fd_patch:
-            self.set(slot, self.addr(fd_slot))
-        for slot in byte_patch:
-            self.set(slot, self.addr(byte_slot))
-        return frame_off, frame_slot
-
-    def halt(self):
-        """Park this ROP thread indefinitely in read(2) on a fresh pipe.
-
-        The old park slept in usleep(0x7FFFFFFF) (~35m47s).  When that sleep
-        expired, the woken thread re-entered ROP words below RSP that
-        usleep's own stack frame had already overwritten, so ShellCore died
-        at the sleep deadline (~35m47s after jailbreak).  Here the thread
-        blocks in read() on a pipe whose write end stays open and is never
-        written: no timer is armed and no CPU is burned.
-
-        A signal (EINTR) moves on to the next read block, each placed above
-        the previous call's stack frame.  If every block in a copy is
-        interrupted, the copy sleeps in usleep and then wakes into a fresh
-        copy laid out further up the buffer; the final copy ends in a pure
-        gadget spin (pivot cycle) that never touches memory below RSP.
-        """
-        copies = 3
-        n_blocks = 16
-        starts = []
-        frames = []
-        # Copy offsets are only known as we emit; reserve a leading qword so
-        # the pivot's pop rdi consumes a dummy and returns into the first
-        # gadget of the copy.
-        for c in range(copies):
-            self.nop()
-            starts.append(self.pos())
-            frame_off, _ = self._park_copy(n_blocks)
-            frames.append(frame_off)
-
-        # Chain the wake targets: copy c wakes into copy c+1.
-        for c in range(copies - 1):
-            self.set(frames[c] + 0x38, self.addr(starts[c + 1]))
-
-        # Terminal pure-gadget spin: F = last frame, V = qword pair below it.
-        # pivot: rsp=[rdi+0x38]; pop rdi; ret.
-        # F+0x38 -> V, V[0] -> F, V[1] -> LC_PIVOT => pivot loops forever
-        # with rdi=F every iteration and no stack-memory writes.
-        last = frames[-1]
-        v_off = self.pos()
-        self.qw(0)
-        self.qw(self._lc(LC_PIVOT))
-        self.set(last + 0x38, self.addr(v_off))
-        self.set(v_off, self.addr(last))
-
-        dummy_off = starts[0] - 8
         self._has_ending = True
-        return dummy_off, last
+        return dummy_off, frame_off
 
     def exit_thread(self):
         """Cleanly terminate the current thread via thr_exit(NULL).
