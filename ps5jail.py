@@ -884,6 +884,8 @@ def daemon_loop(args):
                 time.sleep(1)
             if ok9021:
                 log('jailbreak OK: 9021 open; log %s' % log_path)
+                log('提示：越狱后请勿进入待机模式（Rest Mode），待机/休眠可能导致 PS5 死机，'
+                    '用完请选择「关闭电源」彻底关机；重启后需重新越狱')
                 state = 'jailed'
                 pm_pushed = autoload_payloads(args) == 0
                 if not pm_pushed:
