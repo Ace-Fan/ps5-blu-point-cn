@@ -145,8 +145,6 @@ sudo python3 exploit.py --relay --target-ip <PS5的IPv4> --iface <本机网卡>
 
 > **注意：** 在共享局域网发送 M=1/O=1 的 Router Advertisement 可能使其他 IPv6 主机请求 DHCPv6 地址。使用 `--router-lifetime 0` 可避免把本机通告为默认路由器；M/O 标志仍会触发 PS5 发起 DHCPv6。
 
-> **提示（直发 Request / 一直等不到 Solicit）：** 若日志反复出现 `RECV Request ...（已忽略）` 而始终没有 Solicit，说明客户端带着 **上次会话缓存的租约** 直发 Request 重传（txid 固定不变），卡在重传循环里不会主动 Solicit。v1.1.1 起工具会自动回复零生存期 Reply，促使它立即丢弃旧租约、重开 Solicit，无需手动处理。
-
 ## 文件
 
 | 文件 | 用途 |

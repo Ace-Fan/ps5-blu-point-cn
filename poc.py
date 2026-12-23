@@ -86,14 +86,11 @@ def craft_short_reply(txid, cid, iaid, lifetime=3):
     opts += dhcp6_option(OPT_STATUS, struct.pack('>H', 0))
     return dhcp6_msg(DHCP6_REPLY, txid, opts)
 
-def craft_release_reply(txid, cid, iaid, addr=None):
-    """回复客户端的 Release：确认解绑并清零租约生存时间。
-
-    addr 可传入客户端请求的原地址（直发 Request 场景下回显其缓存地址更严谨）。
-    """
+def craft_release_reply(txid, cid, iaid):
+    """回复客户端的 Release：确认解绑并清零租约生存时间。"""
     ia_data = iaid + struct.pack('>II', 0, 0)
     ia_data += struct.pack('>HH', OPT_IA_ADDR, 24)
-    ia_data += addr if addr else b'\x20\x01\x0d\xb8' + b'\x00' * 12 + b'\x00\x00\x00\x01'
+    ia_data += b'\x20\x01\x0d\xb8' + b'\x00' * 12 + b'\x00\x00\x00\x01'
     ia_data += struct.pack('>II', 0, 0)
     opts = dhcp6_option(OPT_CLIENTID, cid)
     opts += dhcp6_option(OPT_SERVERID, server_duid())
