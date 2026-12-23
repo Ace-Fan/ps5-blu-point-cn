@@ -17,6 +17,7 @@ send_pkt, wait_msg, ping_alive, ...) are kept for backwards compatibility with
 poc.py / vuln_test.py / exploit.py.
 """
 
+import errno
 import ipaddress
 import os
 import re
@@ -1141,6 +1142,10 @@ def send_ra():
             print('[!] 原始套接字被拒绝，请使用 sudo / 管理员权限运行。')
             sys.exit(1)
         except OSError as e:
+            # 网卡链路本地地址/路由尚未就绪时会出现瞬时 EADDRNOTAVAIL，
+            # 调用方会自动重试，静默即可（越狱本身不受影响）。
+            if e.errno == errno.EADDRNOTAVAIL:
+                return False
             print(f'[!] 在 {_ifname} 上发送 RA 失败：{e}')
             return False
         finally:
