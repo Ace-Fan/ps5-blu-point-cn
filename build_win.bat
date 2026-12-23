@@ -21,6 +21,7 @@ py -3 -m PyInstaller --noconfirm --clean --onefile --console --uac-admin --name 
   --add-data "payloads;payloads" ^
   --add-data "external;external" ^
   --hidden-import auto_load --hidden-import exploit --hidden-import poc ^
+  --hidden-import hotupdate ^
   --hidden-import netenv --hidden-import offsets --hidden-import rop ^
   --hidden-import chains --hidden-import chains.relapse ^
   --hidden-import chains.relapse_offsets --hidden-import chains.relapse_stages ^

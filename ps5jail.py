@@ -21,7 +21,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_FW = '11.60'
-VERSION = '1.0.0'
+VERSION = '1.1.0'
 AUTHOR = '品技论坛-songwufan  QQ 396989406'
 
 
@@ -613,6 +613,8 @@ def exploit_cmd(args):
         common += ['--ifindex', str(args.ifindex)]
     else:
         common += ['--iface', args.iface]
+    if getattr(args, 'no_update', False):
+        common.append('--no-update')
     if getattr(sys, 'frozen', False):
         return [sys.executable, '--internal-exploit'] + common
     return [sys.executable, os.path.join(HERE, 'exploit.py')] + common
@@ -893,7 +895,7 @@ def daemon_loop(args):
 
 def main():
     skip_elev = any(a in ('-h', '--help', '--version', '--list-ifaces',
-                          '--verify', '--autoload') for a in sys.argv[1:])
+                          '--verify', '--autoload', '--update') for a in sys.argv[1:])
     try:
         import netenv
         st = netenv.ensure_admin(skip_elevation=skip_elev)
@@ -906,12 +908,31 @@ def main():
               'Windows 请右键「以管理员身份运行」（UAC 弹窗点「是」），'
               'Linux/macOS 请用 sudo / ROOT 身份运行。')
         return 1
+    hot_note = ''
+    try:
+        import hotupdate
+        if hotupdate.hot_ready():
+            hot_note = '  [热更新] 已启用热补丁 %s' % hotupdate.describe()
+    except Exception:
+        pass
+    ver_line = 'ps5-blu-point-cn v%s  by %s' % (VERSION, AUTHOR)
     if '--version' not in sys.argv[1:]:
-        print('ps5-blu-point-cn v%s  by %s' % (VERSION, AUTHOR), flush=True)
+        print(ver_line, flush=True)
+        if hot_note:
+            print('  [热更新] 已启用热补丁 %s' % hotupdate.describe(), flush=True)
+    if '--version' in sys.argv[1:]:
+        print(ver_line, flush=True)
+        if hot_note:
+            print('  [热更新] 已启用热补丁 %s' % hotupdate.describe(), flush=True)
+        return 0
     ap = argparse.ArgumentParser(
         description='PS5 auto jailbreak tool v%s by %s' % (VERSION, AUTHOR))
-    ap.add_argument('--version', action='version',
-                    version='ps5-blu-point-cn v%s  by %s' % (VERSION, AUTHOR))
+    ap.add_argument('--version', action='version', version=ver_line,
+                    help='show version and exit')
+    ap.add_argument('--update', action='store_true',
+                    help='立即检查并从上游热更新（偏移量/利用链/载荷），完成后退出')
+    ap.add_argument('--no-update', action='store_true',
+                    help='本次启动不联网检查热更新（仍加载已下载的热补丁）')
     ap.add_argument('--firmware', default=None, help='PS5 firmware, e.g. 11.60')
     ap.add_argument('--no-prompt', action='store_true', help='do not ask firmware')
     ap.add_argument('--iface', default=None,
@@ -933,6 +954,18 @@ def main():
     args = ap.parse_args()
     if args.timeout is None:
         args.timeout = 180 if args.once else 1800
+    try:
+        import hotupdate
+        if args.update:
+            r = hotupdate.refresh(force=True, verbose=True)
+            print('[hotupdate] 当前热补丁：%s' % hotupdate.describe())
+            return 0 if r in ('updated', 'current') else 1
+        if args.no_update:
+            hotupdate.activate()
+        else:
+            hotupdate.refresh(auto=True)
+    except Exception:
+        pass
     explicit_target = bool(args.target_ip)
     args.explicit_target = explicit_target
     args.iface_info = None
@@ -999,6 +1032,11 @@ def fix_stdio():
 
 if __name__ == '__main__':
     fix_stdio()
+    try:
+        import hotupdate
+        hotupdate.activate()
+    except Exception:
+        pass
     if len(sys.argv) > 1 and sys.argv[1] == '--internal-exploit':
         sys.argv = ['exploit.py'] + sys.argv[2:]
         import exploit
