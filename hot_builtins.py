@@ -4,8 +4,8 @@ HASHES = {
     'exploit.py': '7240938abc6f3e79ff28d4366ca968b35e14a2dcd0c1d93f9138f29de9493999',
     'poc.py': 'a044e1a2635557b5c378606f76af682ebaf555c6d4c49e8f1e8b658eb632e8e1',
     'vuln_test.py': '1461d3527eb58afe072e3913ce7b02b11062f5c498c20b33510796f44d7f2e7a',
-    'rop.py': '0a07ce296b6b9ed00e0cb6e5b3528eb7f5d7fbc03becdb27e1646af3f0b5b1bb',
+    'rop.py': '05be225e36d58fe9bd79f5daf8f1d468b0dea67478bff2f6b0419efb33047a22',
     'chains/__init__.py': '80e4fd20f8ffa90b0e308dffb6ab03985073e139e1382c8e19ec961e41f540da',
-    'chains/relapse.py': '0e3a36cdcbc8cb867008d37870c50bd38407b5cf37b01d29c60866b5671e4e82',
-    'chains/relapse_stages.py': '13c5ba5c87e9161f2b2223a108020e59c4a48345ee32a4ccc30712ca10f5cd93',
+    'chains/relapse.py': 'ca1f0f70891560063281ca7f65c1c260ffc450408b730932f2decdee2e56be99',
+    'chains/relapse_stages.py': '00a099c874a9e8981553c094d4c12e466f5ea37b58b9b0c895c6aedf0da1850f',
 }

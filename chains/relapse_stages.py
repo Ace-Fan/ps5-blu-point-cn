@@ -1128,16 +1128,17 @@ class RelapseStageMixin:
         r.pop_rdi(0)
         r.call_lk('close')
 
+        # Repair libSceNet shared state corrupted by the exploit.
+        # repair_net_state() zeros all DHCPv6 globals (fds, state),
+        # releases sceNetSync(3), and restores data_start.
+        r.repair_net_state()
+
         if halt:
-            # Bootstrap already repaired this shared state. A second repair can
-            # clear data recreated while Relapse was running. Validated on 13.20
-            # (upstream PR #4); apply the same to 11.60 — the bootstrap chain
-            # and the run sequence are identical on both.
-            if self.fw not in ('13.20', '11.60'):
-                r.repair_net_state()
             r.halt()
         else:
-            r.exit_thread_clean()
+            # repair_net_state already closed fds, zeroed globals, and
+            # released the sync lock — just exit the thread.
+            r.exit_thread()
 
         msg_off = r.place(msg.encode() + b'\x00')
         r.set(m0, r.addr(msg_off))
