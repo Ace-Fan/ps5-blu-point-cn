@@ -1129,9 +1129,11 @@ class RelapseStageMixin:
         r.call_lk('close')
 
         if halt:
-            # Bootstrap already repaired this shared state on 13.20. A second
-            # repair can clear data recreated while Relapse was running.
-            if self.fw != '13.20':
+            # Bootstrap already repaired this shared state. A second repair can
+            # clear data recreated while Relapse was running. Validated on 13.20
+            # (upstream PR #4); apply the same to 11.60 — the bootstrap chain
+            # and the run sequence are identical on both.
+            if self.fw not in ('13.20', '11.60'):
                 r.repair_net_state()
             r.halt()
         else:

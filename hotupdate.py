@@ -2,9 +2,11 @@
 """热更新：启动时从上游仓库拉取最新的偏移量 / 利用链模块 / external 载荷。
 
 覆盖范围（白名单，仅这些文件会被上游覆盖）：
-  offsets.py  rop.py  kaslr_leak.py  chains/*.py  external/*
-不会覆盖：exploit.py / poc.py / vuln_test.py / netenv.py / ps5jail.py /
-auto_load.py —— 这些文件含本仓库的 Windows / 交互适配，需随 exe 重新发版。
+  offsets.py  kaslr_leak.py  chains/relapse_offsets.py  external/*
+不会覆盖（本地固定，需随 exe 重新发版）：
+  exploit.py / poc.py / vuln_test.py / netenv.py / ps5jail.py / auto_load.py
+  （Windows / 交互适配），以及 rop.py / chains/relapse.py /
+  chains/relapse_stages.py（含本仓库的 11.60 停机修复与新 gadget 用法）。
 
 工作原理：
   - 下载到 ~/.ps5-blu-point-cn/hot/（与 exe 同目录无关，无需管理员权限）；
@@ -42,15 +44,14 @@ TIMEOUT = 8                    # 单次网络请求超时（秒）
 HOT_TOP = ('offsets', 'rop', 'kaslr_leak', 'chains')
 PY_FILES = (
     'offsets.py',
-    'rop.py',
     'kaslr_leak.py',
-    'chains/__init__.py',
-    'chains/relapse.py',
     'chains/relapse_offsets.py',
-    'chains/relapse_stages.py',
 )
 DATA_DIRS = ('external',)
-REQUIRED = ('offsets.py', 'chains/__init__.py', 'chains/relapse.py', 'chains/relapse_offsets.py')
+REQUIRED = ('offsets.py', 'chains/relapse_offsets.py')
+# 本仓库自带修复的模块：永远用 exe 内置版本，热补丁不得覆盖。
+PINNED = ('rop.py', 'chains/__init__.py', 'chains/relapse.py',
+          'chains/relapse_stages.py')
 
 _FINDER = None
 _ASYNC_LOCK = threading.Lock()
@@ -116,6 +117,8 @@ def _norm_member(name):
     if len(parts) < 2:
         return None
     rel = '/'.join(parts[1:])  # 去掉压缩包顶层的 ps5-blu-point-<sha>/ 目录
+    if rel in PINNED:
+        return None
     if rel in PY_FILES or any(rel.startswith(d + '/') for d in DATA_DIRS):
         return rel
     return None
@@ -151,12 +154,15 @@ def _validate(files):
 
 
 def apply_files(files, sha, repo=None):
+    files = {k: v for k, v in files.items() if k not in PINNED}
     os.makedirs(ROOT_DIR, exist_ok=True)
     stage = HOT_DIR + '.new'
     old = HOT_DIR + '.old'
     shutil.rmtree(stage, ignore_errors=True)
     os.makedirs(os.path.join(stage, 'chains'), exist_ok=True)
     for rel, data in files.items():
+        if rel in PINNED:
+            continue
         dst = os.path.join(stage, *rel.split('/'))
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         with open(dst, 'wb') as f:
@@ -193,17 +199,35 @@ class _HotFinder:
         base = os.path.join(self.root, *parts)
         pkg = os.path.join(base, '__init__.py')
         if os.path.isfile(pkg):
+            if '/'.join(parts) + '/__init__.py' in PINNED:
+                return None
             return importlib.util.spec_from_file_location(
                 fullname, pkg, submodule_search_locations=[base])
         mod = base + '.py'
         if os.path.isfile(mod):
+            if '/'.join(parts) + '.py' in PINNED:
+                return None
             return importlib.util.spec_from_file_location(fullname, mod)
         return None
+
+
+def _purge_pinned():
+    """删除旧版热补丁里遗留的 PINNED 模块，避免覆盖本地修复。"""
+    ok = True
+    for rel in PINNED:
+        p = os.path.join(HOT_DIR, *rel.split('/'))
+        if os.path.isfile(p):
+            try:
+                os.remove(p)
+            except Exception:
+                ok = False
+    return ok
 
 
 def hot_ready():
     if _env_off():
         return False
+    _purge_pinned()  # 尽力清理遗留文件；删不掉也不影响，查找器会跳过 PINNED
     meta = _load_json(META_FILE)
     if not meta.get('sha'):
         return False

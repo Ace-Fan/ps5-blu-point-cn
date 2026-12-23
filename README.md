@@ -8,7 +8,7 @@ https://github.com/user-attachments/assets/3fa6a87e-b61e-4d9c-bab6-b09c4fc2942c
 
 **已在 PS5 系统软件 14.42 中修复。** 越界读取与栈溢出均已被修补。本版本仅供教育与归档研究 —— 若 PS5 为 14.42 或更高版本，这些漏洞已不存在。
 
-> **系统稳定性不作保证。** 本利用会劫持 `libSceNet` 定时器管理器线程中的 DHCPv6 定时器回调，并通过堆解链破坏定时器链与会话链表。虽然 `repair_net_state` 会清零被破坏的数据结构并释放 sceNetSync(3) 互斥锁，但被劫持的线程要么进入无限休眠，要么经 `scePthreadExit` 退出，网络栈内部仍会处于非标准状态。利用后登录 PSN、「测试互联网连接」及高网络负载操作可能出现异常或崩溃。**越狱后请勿进入待机模式（Rest Mode）**：待机/休眠时内核线程与定时器会被挂起，网络栈又处于上述非标准状态，实测长时间待机后 PS5 可能彻底死机（完全无响应、长按电源键无法重启，只能断电）。用完请选择「关闭电源」（彻底关机），重启后需要重新越狱。完全断电重启可恢复正常状态。
+> **系统稳定性不作保证。** 本利用会劫持 `libSceNet` 定时器管理器线程中的 DHCPv6 定时器回调，并通过堆解链破坏定时器链与会话链表。虽然 `repair_net_state` 会清零被破坏的数据结构并释放 sceNetSync(3) 互斥锁，但被劫持的线程会被阻塞在管道 `read()` 上（不再使用带定时器的 `usleep`，修复了此前约 35 分 47 秒后定时器到期导致 ShellCore 崩溃/死机的问题），网络栈内部仍会处于非标准状态。利用后登录 PSN、「测试互联网连接」及高网络负载操作可能出现异常或崩溃。越狱后仍建议不要长时间空置：**请勿进入待机模式（Rest Mode）**，用完选择「关闭电源」（彻底关机），重启后需要重新越狱；完全断电重启可恢复正常状态。
 
 ## 漏洞详情
 
@@ -83,7 +83,8 @@ ps5-blu-point-cn.exe --target-ip 192.168.0.108 :: 可选：直接指定 PS5 IP
 
 默认开启：启动时与常驻监听的 PS5 离线等待期间，每 6 小时最多检查一次上游仓库 `Gl0ttis/ps5-blu-point` 的最新提交，有新提交时自动下载并启用，保存在 `%USERPROFILE%\.ps5-blu-point-cn\hot\`（Linux/macOS 为 `~/.ps5-blu-point-cn/hot/`）。断网、限流或校验失败时静默回退到内置版本（30 分钟后重试），不影响越狱。
 
-- **覆盖范围**：`offsets.py`、`rop.py`、`kaslr_leak.py`、`chains/*.py` 与 `external/` 载荷 —— 上游新增固件支持或修正偏移量后，无需等待新版 exe 即可生效；`exploit.py`、`poc.py`、`netenv.py` 等含本仓库 Windows 适配的文件不会被覆盖（涉及这些的改动仍需重新发版）。
+- **覆盖范围**：`offsets.py`、`kaslr_leak.py`、`chains/relapse_offsets.py` 与 `external/` 载荷 —— 上游新增固件支持或修正偏移量后，无需等待新版 exe 即可生效。
+- **不会被覆盖**：`exploit.py`、`poc.py`、`netenv.py` 等含本仓库 Windows 适配的文件，以及 `rop.py`、`chains/__init__.py`、`chains/relapse.py`、`chains/relapse_stages.py`（含本仓库的 11.60 停机修复）；旧版热补丁里遗留的这几个文件会自动清理，涉及这些的改动仍需重新发版。
 - **常驻监听期间**：PS5 离线等待时每轮循环顺带在后台线程检查（受 6 小时间隔限制，不阻塞轮询；检测到有越狱子进程在跑时不替换文件），新补丁在下一次拉起 exploit 时生效，无需重启窗口。
 - **手动立即更新**：`ps5-blu-point-cn.exe --update`（源码版 `python3 ps5jail.py --update`），显示结果后退出；启动横幅也会标出当前热补丁版本。
 - **跳过本次联网检查**：`--no-update`；**完全禁用热更新**：设置环境变量 `PS5JAIL_NO_HOT=1`。
@@ -150,7 +151,7 @@ sudo python3 exploit.py --relay --target-ip <PS5的IPv4> --iface <本机网卡>
 |------|------|
 | `netenv.py` | 跨平台网络层：网卡/RA 前缀/目标 IP 自动发现、NDP/ARP 邻居查询、DHCPv6 中继支持 |
 | `ps5jail.py` | Windows 一键版入口：PS5 IP 自动发现、网卡选择、常驻监听、越狱后自动加载载荷 |
-| `hotupdate.py` | 热更新：从上游拉取偏移量 / chains / external 到用户目录并优先加载（白名单 + 语法校验 + 原子替换） |
+| `hotupdate.py` | 热更新：从上游拉取偏移量表与 external 载荷到用户目录并优先加载（白名单 + 固定本地修复模块 + 语法校验 + 原子替换） |
 | `vuln_test.py` | 与固件无关的漏洞检测器 —— 确认越界读取与 DNS 溢出，无需偏移量 |
 | `poc.py` | 概念验证 RCE —— 在 PS5 屏幕上显示攻击者可控的通知 |
 | `exploit.py` | 完整利用链 —— ASLR 绕过、GOT 泄露、ROP、TCP 跳板、KASLR 泄露、内核利用、越狱 |
