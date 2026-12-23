@@ -15,10 +15,12 @@
    Payload Manager（把 payloads/pldmgr_v0.6.6.elf 推到 9021；8084 已开则跳过）。
 
 加载前会等用户登录并进入 PS5 主屏：读取 vshlog 最近一次 Boot up 时间，并比较
-本次开机后的修改时间。主判据是 /system_data/priv/messages/<用户>/messages.db
-（用户登录进入主屏时立即更新）；辅助判据为 /user/temp/_temp.dat（开机+75s 兜底）
-与 /system_data/priv/mms/notification2.db；任一文件在本次开机后被写入即视为
-已登录进入主屏。
+本次开机后的修改时间。唯一登录判据是
+/system_data/priv/messages/<用户>/messages.db（用户登录进入主屏时立即更新，
+开机时不更新）。注意：/user/temp/_temp.dat（开机+75s 定时创建）与
+notification2.db（推送 payload 本身即写入）都与登录无关，会造成登录界面误判，
+已明确排除（2026-12-24 实测：在登录界面停留 >75s 即被误判为已登录）。
+仅当 messages.db 完全不可读时，才回退为 SceNKUIProcess 进程存在判定。
 默认不设时间上限（--home-wait N 可设上限；--no-wait-home 跳过等待）。
 
 用法：
@@ -234,12 +236,15 @@ def _last_boot_epoch(ftp):
 # 登录进入主屏后会被写入的“哨兵”文件：
 #   /system_data/priv/messages/<用户>/messages.db：实测用户登录进主屏时更新
 #       （2026-12-23 05:15:23 进主屏 -> messages.db mtime 05:15:23；开机时不更新），
-#       反应最快的主判据。
-#   /user/temp/_temp.dat：开机 +75s 定时创建（非登录信号，仅作兜底）。
-#   notification2.db：payload 通知等事件也会写，仅辅助。
+#       唯一可靠的登录主判据。
+# 注意：以下两个文件虽然开机后会出现/更新，但与登录无关，已明确排除：
+#   notification2.db —— 推送 payload 本身（elfldr/bootstrap）就会触发通知写入，
+#       mtime 必然 >= 开机时间，会把登录界面误判为已登录；
+#   /user/temp/_temp.dat —— 开机 +75s 由系统定时创建，在登录界面停留超过 75s
+#       也会被误判为已登录（2026-12-24 实测踩坑）。
 MESSAGES_DIR = '/system_data/priv/messages'
 MESSAGES_DB_NAME = 'messages.db'
-LOGIN_SENTINELS = [NOTIF_DB_PATH, USER_TEMP_DATA]
+LOGIN_SENTINELS = []
 
 
 def _login_sentinels(ftp):
@@ -302,7 +307,10 @@ def wait_until_home(ftp, timeout=None, settle=5.0):
                 time.sleep(settle)
             return True, time.time() - t0
         if logged is None:
-            # 信号不可用：退回旧判定（进程出现即算就绪）
+            # messages.db 不可读（罕见）：退回旧判定（进程出现即算就绪）。
+            # 注意 SceNKUIProcess 在登录界面同样存在，此回退可能提前判定；
+            # 主路径依赖 messages.db，正常环境下不会走到这里。
+            print('  ! messages.db 哨兵不可读，退回 SceNKUIProcess 进程判定（可能提前触发）')
             try:
                 items = []
                 ftp.retrlines('NLST /proc', items.append)

@@ -77,7 +77,7 @@ ps5-blu-point-cn.exe --target-ip 192.168.0.108 :: 可选：直接指定 PS5 IP
 
 源码构建：Windows 上运行 `build_win.bat`（需 `payloads/` 与 `external/` 目录）；macOS 上可用 CrossOver Wine 交叉打包（本仓库 exe 即如此构建）。`ps5-blu-point-cn.exe` 是发布附件，不入版本库。
 
-随后直接开启 PS5 即可（到登录界面即会自动触发）。
+随后直接开启 PS5 即可（到登录界面即会自动触发越狱；**autoload.txt 中的 ELF 会等到你登录进入主页后才开始加载**，判定依据为 `messages.db` 的修改时间晚于本次开机，登录界面停留多久都不会提前加载）。
 
 ### 热更新（自动获取上游最新支持）
 
