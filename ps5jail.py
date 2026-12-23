@@ -21,7 +21,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_FW = '11.60'
-VERSION = '1.1.4'
+VERSION = '1.1.5'
 AUTHOR = '品技论坛-songwufan  QQ 396989406'
 
 

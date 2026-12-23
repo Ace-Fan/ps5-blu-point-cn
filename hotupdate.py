@@ -2,22 +2,27 @@
 """热更新：启动时从上游仓库拉取最新版本，尽可能与上游保持同步。
 
 同步范围：上游 commit 中的 **所有文件** 都会进入本地热更体系：
-  - 可直接热替换的文件（offsets.py / kaslr_leak.py / chains/relapse_offsets.py /
-    external/* / tools/* / 上游未来新增的模块）写入 hot/，由 import 查找器
-    优先加载；
-  - 深度本地化或含本地修复、不能覆盖内置版的文件（exploit.py / poc.py /
-    vuln_test.py / rop.py / chains/relapse*.py 等），全部镜像保存在
-    hot/upstream_mirror/ 下，并对照构建时生成的 SHA-256 清单
-    （hot_builtins.py）做 **核心变更告警**：上游核心文件有改动时明确提示
-    「内置版未跟随，建议关注新版本」，不再静默忽略。
-安全防线：所有可直接热替换的 .py 先经 compile() 校验；标准库名永不从热补丁
-加载；单文件 32MB / 单次更新 256MB 体积上限；临时目录解压 + 原子替换。
+  - 纯数据 / 无本地修改的文件（offsets.py / kaslr_leak.py /
+    chains/relapse_offsets.py / external/* / tools/* / 上游未来新增的模块）
+    直接写入 hot/，由 import 查找器优先加载；
+  - 含本地个性化修改的核心文件（exploit.py / poc.py / vuln_test.py /
+    rop.py / chains/relapse*.py）：用构建时内嵌的「上游基线 + 本地版」
+    对上游新文件做 **三方合并（diff3）**，冲突时保留本地版——上游修复
+    跟进来，本地个性化（中文交互、诊断、11.60 停机修复等）不丢失。
+    合并成功并通过接口校验（本地顶层符号不丢失）+ 语法校验后写入 hot/
+    热加载；合并失败则回落内置版并把上游版镜像到 hot/upstream_mirror/
+    供参考，同时明确告警。
+安全防线：所有热替换 .py 先经 compile() 校验；标准库名永不从热补丁加载；
+单文件 32MB / 单次更新 256MB 体积上限；临时目录解压 + 原子替换；
+chains/__init__.py 永不热替换（内置包 + 热子模块的混合加载才安全）。
 
 环境变量：
   PS5JAIL_NO_HOT=1            禁用热更（不检查也不加载 hot/）
   PS5JAIL_UPDATE_REPO=o/r     更换更新源（默认 Gl0ttis/ps5-blu-point）
 """
 
+import ast
+import difflib
 import importlib.util
 import io
 import json
@@ -39,30 +44,24 @@ CHECK_INTERVAL = 6 * 3600      # 自动检查间隔：6 小时
 RETRY_INTERVAL = 1800          # 检查/下载失败后的重试间隔：30 分钟
 TIMEOUT = 8                    # 单次网络请求超时（秒）
 
-HOT_TOP = ('offsets', 'rop', 'kaslr_leak', 'chains')
-# 镜像名单：这些文件不覆盖内置版本（深度本地化 / 含本地修复），但会镜像到
-# hot/upstream_mirror/ 下，并参与核心变更告警（对照 hot_builtins.py 清单）。
-MIRROR_FILES = (
-    'exploit.py', 'poc.py', 'vuln_test.py', 'README.md', '.gitignore',
-    'rop.py', 'chains/__init__.py', 'chains/relapse.py',
-    'chains/relapse_stages.py',
-)
-# 参与变更告警的核心代码文件（README / .gitignore 等非代码文件不告警）
-CORE_FILES = (
+# 参与三方合并热更的核心文件：本地有个性化修改、上游存在同名文件，与
+# tools/gen_patches.py 的 PATCHED 保持一致（基线/本地版内嵌在 hot_patches.py）。
+PATCHED = (
     'exploit.py', 'poc.py', 'vuln_test.py', 'rop.py',
     'chains/__init__.py', 'chains/relapse.py', 'chains/relapse_stages.py',
 )
+# 仅镜像参考、不参与合并的非代码文件
+MIRROR_FILES = ('README.md', '.gitignore')
 MIRROR_SUBDIR = 'upstream_mirror'
-# import 查找器强制走内置版本的模块（含镜像目录名，双保险）
+# import 查找器强制走内置版本的模块（本地专属文件与镜像目录名）
 DENY_FILES = (
-    'exploit.py', 'poc.py', 'vuln_test.py',
     'ps5jail.py', 'auto_load.py', 'hotupdate.py', 'netenv.py',
     MIRROR_SUBDIR,
 )
 REQUIRED = ('offsets.py', 'chains/relapse_offsets.py')
-# 含本仓库修复的利用链核心：import 时强制走内置版本；镜像变更时告警。
-PINNED = ('rop.py', 'chains/__init__.py', 'chains/relapse.py',
-          'chains/relapse_stages.py')
+# 永不热替换的文件：chains/__init__.py 必须走内置包，子模块才能在
+# 内置包与热补丁之间混合加载（反向混合会导致 ImportError）。
+PINNED = ('chains/__init__.py',)
 MAX_FILE_SIZE = 32 * 1024 * 1024      # 单文件上限 32MB
 MAX_TOTAL_SIZE = 256 * 1024 * 1024    # 单次更新总体积上限 256MB
 
@@ -202,9 +201,128 @@ def _validate(files):
         if r not in files:
             raise RuntimeError('上游缺少必要文件 %s' % r)
     for rel, data in files.items():
-        # 只对可直接热替换的 .py 做语法校验；镜像文件仅供比对，不影响更新
-        if rel.endswith('.py') and rel not in MIRROR_FILES:
+        if rel.endswith('.py'):
             compile(data.decode('utf-8'), rel, 'exec')
+
+
+def _patch_data():
+    """构建时内嵌的 (上游基线, 本地版) 文本（tools/gen_patches.py 产出）。"""
+    try:
+        import hot_patches
+        d = getattr(hot_patches, 'FILES', {})
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def _merge3(base, local, upstream):
+    """三方合并（diff3 语义）。参数均为行列表（保留换行符）。
+
+    规则：本地未改 → 跟随上游；上游未改 / 双方一致 → 保留本地；
+    双方都改且不同 → 冲突，保留本地版（个性化优先）。
+    返回 (合并后的行列表, 冲突数)。
+    """
+    ma = {}
+    for i, j, n in difflib.SequenceMatcher(None, base, local).get_matching_blocks():
+        for k in range(n):
+            ma[i + k] = j + k
+    mb = {}
+    for i, j, n in difflib.SequenceMatcher(None, base, upstream).get_matching_blocks():
+        for k in range(n):
+            mb[i + k] = j + k
+    sync = sorted(i for i in ma if i in mb)
+    out = []
+    conflicts = 0
+    pb = pa = pu = 0
+    for s in sync + [len(base)]:
+        a_end = ma[s] if s in ma else len(local)
+        u_end = mb[s] if s in mb else len(upstream)
+        cb = base[pb:s]
+        ca = local[pa:a_end]
+        cu = upstream[pu:u_end]
+        if cb == ca:                     # 本地未改动 → 跟随上游
+            out.extend(cu)
+        elif cb == cu or ca == cu:       # 上游未改动 / 双方一致 → 保留本地
+            out.extend(ca)
+        else:                            # 双方都改了 → 冲突，保留本地
+            out.extend(ca)
+            conflicts += 1
+        if s in ma:
+            out.append(base[s])
+            pb, pa, pu = s + 1, ma[s] + 1, mb[s] + 1
+    return out, conflicts
+
+
+def _top_names(src):
+    """模块源码的顶层符号名（函数 / 类 / 赋值），用于接口回归校验。"""
+    try:
+        tree = ast.parse(src)
+    except Exception:
+        return set()
+    names = set()
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            names.add(node.name)
+        elif isinstance(node, ast.Assign):
+            for t in node.targets:
+                if isinstance(t, ast.Name):
+                    names.add(t.id)
+                elif isinstance(t, (ast.Tuple, ast.List)):
+                    for e in t.elts:
+                        if isinstance(e, ast.Name):
+                            names.add(e.id)
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            names.add(node.target.id)
+    return names
+
+
+def _merge_patched(files):
+    """对 PATCHED 核心文件做三方合并，返回 (热替换文件, 合并信息, 失败列表, 镜像)。"""
+    data = _patch_data()
+    out = dict(files)
+    merged_info = {}
+    failed = []
+    mirror = {}
+    for rel in PATCHED:
+        if rel not in files:
+            continue                      # 上游已删除该文件 → 内置版继续用
+        up_raw = files[rel]
+        if rel == 'chains/__init__.py':
+            # 包 __init__ 永不热替换（见 PINNED 注释）；上游改动仅镜像告警
+            out.pop(rel, None)
+            mirror[rel] = up_raw
+            continue
+        entry = data.get(rel)
+        if not entry:
+            out.pop(rel, None)
+            mirror[rel] = up_raw
+            failed.append(rel)
+            continue
+        base, local = entry
+        try:
+            up = up_raw.decode('utf-8')
+        except Exception:
+            up = None
+        if up is None or up == base:
+            # 上游该文件无改动（或不可解码）：内置版即最新 / 不可合并，走内置
+            out.pop(rel, None)
+            continue
+        try:
+            mlines, nconf = _merge3(base.splitlines(True), local.splitlines(True),
+                                    up.splitlines(True))
+            msrc = ''.join(mlines)
+            compile(msrc, rel, 'exec')
+            # 接口回归校验：本地版顶层符号不能在合并结果中丢失
+            if not _top_names(local) <= _top_names(msrc):
+                raise RuntimeError('合并结果丢失本地顶层符号')
+        except Exception:
+            out.pop(rel, None)
+            mirror[rel] = up_raw
+            failed.append(rel)
+            continue
+        out[rel] = msrc.encode('utf-8')
+        merged_info[rel] = nconf
+    return out, merged_info, failed, mirror
 
 
 def _local_hashes():
@@ -224,15 +342,19 @@ def _core_changed(mirror):
     if not hashes:
         return []
     return sorted(
-        rel for rel in CORE_FILES
+        rel for rel in PATCHED
         if rel in mirror and hashes.get(rel)
         and hashlib.sha256(mirror[rel]).hexdigest() != hashes[rel])
 
 
-def apply_files(files, sha, repo=None):
+def apply_files(files, sha, repo=None, merged=None, failed=None, mirror=None):
     hot_files = {k: v for k, v in files.items() if k not in MIRROR_FILES}
-    mirror = {k: v for k, v in files.items() if k in MIRROR_FILES}
-    core_changed = _core_changed(mirror)
+    mirror_all = dict(mirror or {})
+    for rel in MIRROR_FILES:             # README / .gitignore：仅镜像参考
+        if rel in files:
+            mirror_all[rel] = files[rel]
+            hot_files.pop(rel, None)
+    core_changed = _core_changed(mirror_all)
     os.makedirs(ROOT_DIR, exist_ok=True)
     stage = HOT_DIR + '.new'
     old = HOT_DIR + '.old'
@@ -243,7 +365,7 @@ def apply_files(files, sha, repo=None):
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         with open(dst, 'wb') as f:
             f.write(data)
-    for rel, data in sorted(mirror.items()):
+    for rel, data in sorted(mirror_all.items()):
         dst = os.path.join(stage, MIRROR_SUBDIR, *rel.split('/'))
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         with open(dst, 'wb') as f:
@@ -253,7 +375,9 @@ def apply_files(files, sha, repo=None):
         'source': repo or UPDATE_REPO,
         'updated_at': int(time.time()),
         'files': sorted(hot_files),
-        'mirrored': sorted(mirror),
+        'mirrored': sorted(mirror_all),
+        'merged': dict(merged or {}),
+        'merge_failed': sorted(failed or []),
         'core_changed': core_changed,
     })
     shutil.rmtree(old, ignore_errors=True)
@@ -296,6 +420,8 @@ class _HotFinder:
         base = os.path.join(self.root, *parts)
         pkg = os.path.join(base, '__init__.py')
         if os.path.isfile(pkg):
+            if '/'.join(parts) + '/__init__.py' in PINNED:
+                return None
             return importlib.util.spec_from_file_location(
                 fullname, pkg, submodule_search_locations=[base])
         mod = base + '.py'
@@ -392,13 +518,14 @@ def refresh(force=False, verbose=False, auto=False, can_swap=None):
             activate()
             return None
         if (meta.get('sha') == sha and meta.get('source') == UPDATE_REPO
-                and meta.get('mirrored') is not None and hot_ready()):
+                and 'merged' in meta and hot_ready()):
             _mark_ok()
             activate()
             if verbose:
                 print('[hotupdate] 已是最新（上游 %s）' % sha[:8])
             return 'current'
         files = _fetch_tree(UPDATE_REPO, sha)
+        files, merged_info, failed, mirror = _merge_patched(files)
         _validate(files)
         if can_swap is not None and not can_swap():
             _mark_fail()
@@ -406,20 +533,26 @@ def refresh(force=False, verbose=False, auto=False, can_swap=None):
                 print('[hotupdate] 当前有越狱进程在运行，稍后重试')
             activate()
             return None
-        apply_files(files, sha, UPDATE_REPO)
+        apply_files(files, sha, UPDATE_REPO, merged=merged_info,
+                    failed=failed, mirror=mirror)
         _mark_ok()
         activate()
         meta = _load_json(META_FILE)
         n_hot = len(meta.get('files') or [])
-        n_mirror = len(meta.get('mirrored') or [])
-        print('[hotupdate] 已热更新到上游 %s（%d 个文件可热替换，%d 个核心文件已镜像），保存在 %s'
-              % (sha[:8], n_hot, n_mirror, HOT_DIR))
+        merged = meta.get('merged') or {}
+        conf = {r: c for r, c in merged.items() if c}
+        print('[hotupdate] 已热更新到上游 %s（%d 个文件热替换，%d 个核心文件三方合并保留个性化），保存在 %s'
+              % (sha[:8], n_hot, len(merged), HOT_DIR))
         if commit_msg:
             print('[hotupdate] 上游提交：%s' % commit_msg[:80])
-        changed = meta.get('core_changed') or []
-        if changed:
-            print('[hotupdate] [!] 上游核心文件有改动（内置版未跟随）：%s' % ', '.join(changed))
-            print('[hotupdate] [!] 这些文件含本仓库修复，不会被覆盖；建议关注上游新版本并评估合并。')
+        if conf:
+            print('[hotupdate] [!] 合并冲突（已保留本地个性化）：%s'
+                  % ', '.join('%s(%d 处)' % (r, c) for r, c in sorted(conf.items())))
+        mfailed = meta.get('merge_failed') or []
+        if mfailed:
+            print('[hotupdate] [!] 合并失败（内置版未跟随上游改动，已镜像供参考）：%s'
+                  % ', '.join(sorted(mfailed)))
+            print('[hotupdate] [!] 建议关注上游新版本并评估手动合并。')
         return 'updated'
     except Exception as e:
         try:

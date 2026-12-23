@@ -83,9 +83,10 @@ ps5-blu-point-cn.exe --target-ip 192.168.0.108 :: 可选：直接指定 PS5 IP
 
 默认开启：启动时与常驻监听的 PS5 离线等待期间，每 6 小时最多检查一次上游仓库 `Gl0ttis/ps5-blu-point` 的最新提交，有新提交时自动下载并启用，保存在 `%USERPROFILE%\.ps5-blu-point-cn\hot\`（Linux/macOS 为 `~/.ps5-blu-point-cn/hot/`）。断网、限流或校验失败时静默回退到内置版本（30 分钟后重试），不影响越狱。
 
-- **覆盖范围（全量模型）**：上游 commit 中的 **所有文件** 都会进入本地热更体系 —— 能直接热替换的（`offsets.py`、`kaslr_leak.py`、`chains/relapse_offsets.py`、`external/`、`tools/` 及上游未来新增的模块/目录）写入 `hot/` 由 import 查找器优先加载；**不能覆盖内置版的文件（`exploit.py`、`poc.py`、`vuln_test.py`、`rop.py`、`chains/relapse*.py` 等）也全部镜像保存**在 `hot/upstream_mirror/` 下，并对照构建时生成的 SHA-256 清单（`hot_builtins.py`）做**核心变更告警**。
-- **核心变更告警**：上游对核心文件（`exploit.py` / `poc.py` / `rop.py` / `chains/relapse*.py` 等）的改动不会静默丢失 —— 更新时若镜像内容与内置版不一致，会明确提示「内置版未跟随，建议关注新版本」，方便及时评估合并。
-- **内置版不受影响**：核心利用链（`rop.py`、`chains/relapse*.py`，含 11.60 停机修复）与深度本地化文件（中文交互、诊断、热更引导）永远走内置版本；旧版热补丁遗留的钉死文件会自动清理。
+- **覆盖范围（全量 + 三方合并）**：上游 commit 中的 **所有文件** 都会进入本地热更体系 —— 纯数据 / 无本地修改的文件（`offsets.py`、`kaslr_leak.py`、`chains/relapse_offsets.py`、`external/`、`tools/` 及上游未来新增的模块/目录）直接写入 `hot/` 由 import 查找器优先加载；**含本地个性化修改的核心文件（`exploit.py`、`poc.py`、`vuln_test.py`、`rop.py`、`chains/relapse*.py`）走三方合并**：以构建时内嵌的上游基线为准，把上游新文件与内置本地版自动合并（diff3），上游修复跟进来、本地个性化不丢失。
+- **三方合并细节**：本地未改动的区域跟随上游；上游未改动 / 双方一致的保留本地；双方都改且不同则冲突保留本地版并明确提示冲突位置；合并结果需通过语法校验 + 接口回归校验（本地顶层符号不得丢失）才热加载，失败则回落内置版并把上游版镜像到 `hot/upstream_mirror/` 供参考。
+- **唯一例外**：`chains/__init__.py` 永不热替换（内置包 + 热子模块的混合加载才安全），上游对该文件的改动仅镜像 + 告警。
+- **内置版不受影响**：合并失败或被禁用时，核心利用链（含 11.60 停机修复）与深度本地化文件全部走内置版本；旧版热补丁遗留的钉死文件会自动清理。
 - **安全防线**：可直接热替换的 .py 先经 `compile()` 校验；标准库名永不从热补丁加载；单文件 32MB / 单次更新 256MB 体积上限；临时目录解压 + 原子替换。
 - **常驻监听期间**：PS5 离线等待时每轮循环顺带在后台线程检查（受 6 小时间隔限制，不阻塞轮询；检测到有越狱子进程在跑时不替换文件），新补丁在下一次拉起 exploit 时生效，无需重启窗口。
 - **手动立即更新**：`ps5-blu-point-cn.exe --update`（源码版 `python3 ps5jail.py --update`），显示结果后退出；启动横幅也会标出当前热补丁版本。
@@ -153,7 +154,7 @@ sudo python3 exploit.py --relay --target-ip <PS5的IPv4> --iface <本机网卡>
 |------|------|
 | `netenv.py` | 跨平台网络层：网卡/RA 前缀/目标 IP 自动发现、NDP/ARP 邻居查询、DHCPv6 中继支持 |
 | `ps5jail.py` | Windows 一键版入口：PS5 IP 自动发现、网卡选择、常驻监听、越狱后自动加载载荷 |
-| `hotupdate.py` | 热更新：从上游拉取偏移量表与 external 载荷到用户目录并优先加载（白名单 + 固定本地修复模块 + 语法校验 + 原子替换） |
+| `hotupdate.py` | 热更新：从上游拉取最新版本（数据文件直接热替换，核心文件三方合并保留个性化）并优先加载 |
 | `vuln_test.py` | 与固件无关的漏洞检测器 —— 确认越界读取与 DNS 溢出，无需偏移量 |
 | `poc.py` | 概念验证 RCE —— 在 PS5 屏幕上显示攻击者可控的通知 |
 | `exploit.py` | 完整利用链 —— ASLR 绕过、GOT 泄露、ROP、TCP 跳板、KASLR 泄露、内核利用、越狱 |
