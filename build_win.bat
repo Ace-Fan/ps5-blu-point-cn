@@ -16,7 +16,7 @@ if not exist payloads\pldmgr_v0.6.6.elf (
 )
 py -3 -m pip install --upgrade pip
 py -3 -m pip install pyinstaller
-py -3 -m PyInstaller --noconfirm --clean --onefile --console --uac-admin --name PS5Jail ^
+py -3 -m PyInstaller --noconfirm --clean --onefile --console --uac-admin --name ps5-blu-point-cn ^
   --version-file version_info.txt ^
   --add-data "payloads;payloads" ^
   --add-data "external;external" ^
@@ -27,5 +27,5 @@ py -3 -m PyInstaller --noconfirm --clean --onefile --console --uac-admin --name 
   ps5jail.py
 if errorlevel 1 exit /b 1
 echo.
-echo Build OK: dist\PS5Jail.exe
+echo Build OK: dist\ps5-blu-point-cn.exe
 endlocal

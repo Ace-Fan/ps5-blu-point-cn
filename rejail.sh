@@ -34,7 +34,7 @@
 
 set -uo pipefail
 
-PROJECT_DIR="/Users/songwufan/ps5-blu-point"
+PROJECT_DIR="/Users/songwufan/ps5-blu-point-cn"
 IFACE="en5"
 TARGET_IP="10.77.0.2"
 FIRMWARE=""

@@ -776,7 +776,7 @@ def run_once(args):
 
 def daemon_loop(args):
     print('=' * 64, flush=True)
-    print('  PS5Jail v%s  by %s' % (VERSION, AUTHOR), flush=True)
+    print('  ps5-blu-point-cn v%s  by %s' % (VERSION, AUTHOR), flush=True)
     print('  PS5 auto jail  firmware=%s  %s -> %s' %
           (args.firmware, args.iface, args.target_ip or 'auto-detect'), flush=True)
     print('  Keep this window open. Ctrl-C to quit.', flush=True)
@@ -906,11 +906,11 @@ def main():
               '请重新运行并在弹窗中点击「是」。')
         return 1
     if '--version' not in sys.argv[1:]:
-        print('PS5Jail v%s  by %s' % (VERSION, AUTHOR), flush=True)
+        print('ps5-blu-point-cn v%s  by %s' % (VERSION, AUTHOR), flush=True)
     ap = argparse.ArgumentParser(
         description='PS5 auto jailbreak tool v%s by %s' % (VERSION, AUTHOR))
     ap.add_argument('--version', action='version',
-                    version='PS5Jail v%s  by %s' % (VERSION, AUTHOR))
+                    version='ps5-blu-point-cn v%s  by %s' % (VERSION, AUTHOR))
     ap.add_argument('--firmware', default=None, help='PS5 firmware, e.g. 11.60')
     ap.add_argument('--no-prompt', action='store_true', help='do not ask firmware')
     ap.add_argument('--iface', default=None,

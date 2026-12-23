@@ -1,4 +1,4 @@
-# PS5 Blu-Point（DHCPv6 预认证远程代码执行）
+# ps5-blu-point-cn（DHCPv6 预认证远程代码执行）
 
 > **作者：** 品技论坛 - songwufan　**QQ：** 396989406
 
@@ -52,15 +52,15 @@ https://github.com/user-attachments/assets/3fa6a87e-b61e-4d9c-bab6-b09c4fc2942c
 
 Windows（管理员 PowerShell，无需 Scapy / Npcap）：`python exploit.py --ifindex 2`，其余参数一致。
 
-**Windows 一键版 `PS5Jail.exe`**（根目录，9.5 MB，内置 Python，无需安装 Python、Scapy 或 Npcap；首次运行在弹出的防火墙提示中允许）：
+**Windows 一键版 `ps5-blu-point-cn.exe`**（根目录，9.5 MB，内置 Python，无需安装 Python、Scapy 或 Npcap；首次运行在弹出的防火墙提示中允许）：
 
 ```bat
-PS5Jail.exe :: 常驻监听：输入 PS5 IP 并选网卡后，开机自动越狱 + 自动加载（已越狱则跳过）
-PS5Jail.exe --firmware 11.60
-PS5Jail.exe --verify
-PS5Jail.exe --autoload
-PS5Jail.exe --once
-PS5Jail.exe --target-ip 192.168.0.108 :: 可选：直接指定 PS5 IP
+ps5-blu-point-cn.exe :: 常驻监听：输入 PS5 IP 并选网卡后，开机自动越狱 + 自动加载（已越狱则跳过）
+ps5-blu-point-cn.exe --firmware 11.60
+ps5-blu-point-cn.exe --verify
+ps5-blu-point-cn.exe --autoload
+ps5-blu-point-cn.exe --once
+ps5-blu-point-cn.exe --target-ip 192.168.0.108 :: 可选：直接指定 PS5 IP
 ```
 
 启动流程（双击 / 无参数）：
@@ -72,7 +72,7 @@ PS5Jail.exe --target-ip 192.168.0.108 :: 可选：直接指定 PS5 IP
 
 记忆位置：`%USERPROFILE%\.rejail_target`（IP）、`.rejail_iface`（网卡）、`.rejail_firmware`（固件）。参数 `--target-ip` / `--iface` / `--ifindex` / `--firmware` 可覆盖对应选择；`--no-prompt` 跳过所有交互（全自动）。网段内发现多台设备时启动时会列出编号供选择。若 PS5 使用手动 IP（例如 PS5 `192.168.0.108`），把 Windows 直连网卡配成同一网段（如 `192.168.0.100/24`），DNS/默认网关可留空。
 
-源码构建：Windows 上运行 `build_win.bat`（需 `payloads/` 与 `external/` 目录）；macOS 上可用 CrossOver Wine 交叉打包（本仓库 exe 即如此构建）。`PS5Jail.exe` 是发布附件，不入版本库。
+源码构建：Windows 上运行 `build_win.bat`（需 `payloads/` 与 `external/` 目录）；macOS 上可用 CrossOver Wine 交叉打包（本仓库 exe 即如此构建）。`ps5-blu-point-cn.exe` 是发布附件，不入版本库。
 
 随后直接开启 PS5 即可（到登录界面即会自动触发）。
 

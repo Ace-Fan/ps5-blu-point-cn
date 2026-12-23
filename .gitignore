@@ -18,7 +18,7 @@ chains/
 writeup.md
 firmware/
 tools/verify.py
-PS5Jail.exe
+ps5-blu-point-cn.exe
 build/
 dist/
 *.spec
