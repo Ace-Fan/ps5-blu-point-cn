@@ -26,6 +26,7 @@ import re
 import shutil
 import sys
 import tarfile
+import threading
 import time
 import urllib.request
 
@@ -35,6 +36,7 @@ HOT_DIR = os.path.join(ROOT_DIR, 'hot')
 META_FILE = os.path.join(HOT_DIR, 'manifest.json')
 STATE_FILE = os.path.join(ROOT_DIR, 'state.json')
 CHECK_INTERVAL = 6 * 3600      # 自动检查间隔：6 小时
+RETRY_INTERVAL = 1800          # 检查/下载失败后的重试间隔：30 分钟
 TIMEOUT = 8                    # 单次网络请求超时（秒）
 
 HOT_TOP = ('offsets', 'rop', 'kaslr_leak', 'chains')
@@ -51,6 +53,8 @@ DATA_DIRS = ('external',)
 REQUIRED = ('offsets.py', 'chains/__init__.py', 'chains/relapse.py', 'chains/relapse_offsets.py')
 
 _FINDER = None
+_ASYNC_LOCK = threading.Lock()
+_ASYNC_THREAD = None
 
 
 def _env_off():
@@ -228,11 +232,25 @@ def describe():
         '%Y-%m-%d %H:%M', time.localtime(meta.get('updated_at') or 0)))
 
 
-def refresh(force=False, verbose=False, auto=False):
+def _mark_ok():
+    state = _load_json(STATE_FILE)
+    state['last_check'] = time.time()
+    _save_json(STATE_FILE, state)
+
+
+def _mark_fail():
+    """失败后 30 分钟再重试（而不是等满 6 小时）。"""
+    state = _load_json(STATE_FILE)
+    state['last_check'] = time.time() - CHECK_INTERVAL + RETRY_INTERVAL
+    _save_json(STATE_FILE, state)
+
+
+def refresh(force=False, verbose=False, auto=False, can_swap=None):
     """检查并应用热更新。
 
     auto=True   ：遵守 6 小时检查间隔，失败静默，仅在真正更新时打印一行提示。
     force=True  ：立即强制检查（--update），打印过程与错误。
+    can_swap    ：可选回调；返回 False 表示当前有越狱进程在跑，先不替换 hot/。
     返回 'updated' / 'current' / None（未检查或失败）。
     """
     try:
@@ -251,26 +269,35 @@ def refresh(force=False, verbose=False, auto=False):
         try:
             sha = latest_sha(UPDATE_REPO)
         except Exception as e:
-            state['last_check'] = now
-            _save_json(STATE_FILE, state)
+            _mark_fail()
             if verbose:
                 print('[hotupdate] 检查失败：%s' % e)
             activate()
             return None
-        state['last_check'] = now
-        _save_json(STATE_FILE, state)
         if meta.get('sha') == sha and meta.get('source') == UPDATE_REPO and hot_ready():
+            _mark_ok()
             activate()
             if verbose:
                 print('[hotupdate] 已是最新（上游 %s）' % sha[:8])
             return 'current'
         files = _fetch_tree(UPDATE_REPO, sha)
         _validate(files)
+        if can_swap is not None and not can_swap():
+            _mark_fail()
+            if verbose:
+                print('[hotupdate] 当前有越狱进程在运行，稍后重试')
+            activate()
+            return None
         apply_files(files, sha, UPDATE_REPO)
+        _mark_ok()
         activate()
         print('[hotupdate] 已热更新到上游 %s（%d 个文件），保存在 %s' % (sha[:8], len(files), HOT_DIR))
         return 'updated'
     except Exception as e:
+        try:
+            _mark_fail()
+        except Exception:
+            pass
         if verbose:
             print('[hotupdate] 更新失败：%s' % e)
         try:
@@ -278,3 +305,34 @@ def refresh(force=False, verbose=False, auto=False):
         except Exception:
             pass
         return None
+
+
+def _async_worker(can_swap):
+    try:
+        refresh(auto=True, can_swap=can_swap)
+    except Exception:
+        pass
+
+
+def refresh_async(can_swap=None):
+    """后台线程做一次自动检查（不阻塞调用方）。
+
+    6 小时内已检查过、已有检查在跑、或已禁用热更新时直接返回 False。
+    """
+    global _ASYNC_THREAD
+    if _env_off():
+        return False
+    try:
+        state = _load_json(STATE_FILE)
+        if time.time() - float(state.get('last_check') or 0) < CHECK_INTERVAL:
+            return False
+        with _ASYNC_LOCK:
+            if _ASYNC_THREAD is not None and _ASYNC_THREAD.is_alive():
+                return False
+            t = threading.Thread(target=_async_worker, args=(can_swap,),
+                                 daemon=True, name='hotupdate')
+            _ASYNC_THREAD = t
+            t.start()
+        return True
+    except Exception:
+        return False

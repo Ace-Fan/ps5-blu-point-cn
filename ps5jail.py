@@ -748,6 +748,20 @@ def terminate(proc):
         pass
 
 
+_ACTIVE_PROC = {'proc': None}
+
+
+def _hot_check_bg():
+    """离线等待时顺带做后台热更新检查（6 小时节流，不阻塞主循环）。"""
+    try:
+        import hotupdate
+        hotupdate.refresh_async(
+            can_swap=lambda: (_ACTIVE_PROC.get('proc') is None
+                              or _ACTIVE_PROC['proc'].poll() is not None))
+    except Exception:
+        pass
+
+
 def run_once(args):
     """Launch one exploit and wait for result. Returns monitor rc."""
     log_path = os.path.join(tempfile.gettempdir(),
@@ -764,12 +778,14 @@ def run_once(args):
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                 text=True, encoding='utf-8', errors='replace',
                                 bufsize=1, env=env)
+        _ACTIVE_PROC['proc'] = proc
         rc = monitor_exploit(proc, logf, args)
         if rc in (4, 5):
             terminate(proc)
         return rc, log_path
     finally:
         terminate(proc)
+        _ACTIVE_PROC['proc'] = None
         try:
             logf.close()
         except Exception:
@@ -808,6 +824,7 @@ def daemon_loop(args):
                 if state != 'offline':
                     log('等待 PS5 开机并自动扫描网段 ...')
                     state = 'offline'
+                _hot_check_bg()
                 time.sleep(2)
                 continue
         if not ps5_online(args.target_ip):
@@ -829,6 +846,7 @@ def daemon_loop(args):
                         args.target_ip = pick['ip']
                         save_target(pick['ip'])
                         state = 'offline'
+            _hot_check_bg()
             time.sleep(2)
             continue
         if state == 'offline':

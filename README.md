@@ -81,9 +81,10 @@ ps5-blu-point-cn.exe --target-ip 192.168.0.108 :: 可选：直接指定 PS5 IP
 
 ### 热更新（自动获取上游最新支持）
 
-默认开启：每次启动最多每 6 小时检查一次上游仓库 `Gl0ttis/ps5-blu-point` 的最新提交，有新提交时自动下载并启用，保存在 `%USERPROFILE%\.ps5-blu-point-cn\hot\`（Linux/macOS 为 `~/.ps5-blu-point-cn/hot/`）。断网、限流或校验失败时静默回退到内置版本，不影响越狱。
+默认开启：启动时与常驻监听的 PS5 离线等待期间，每 6 小时最多检查一次上游仓库 `Gl0ttis/ps5-blu-point` 的最新提交，有新提交时自动下载并启用，保存在 `%USERPROFILE%\.ps5-blu-point-cn\hot\`（Linux/macOS 为 `~/.ps5-blu-point-cn/hot/`）。断网、限流或校验失败时静默回退到内置版本（30 分钟后重试），不影响越狱。
 
 - **覆盖范围**：`offsets.py`、`rop.py`、`kaslr_leak.py`、`chains/*.py` 与 `external/` 载荷 —— 上游新增固件支持或修正偏移量后，无需等待新版 exe 即可生效；`exploit.py`、`poc.py`、`netenv.py` 等含本仓库 Windows 适配的文件不会被覆盖（涉及这些的改动仍需重新发版）。
+- **常驻监听期间**：PS5 离线等待时每轮循环顺带在后台线程检查（受 6 小时间隔限制，不阻塞轮询；检测到有越狱子进程在跑时不替换文件），新补丁在下一次拉起 exploit 时生效，无需重启窗口。
 - **手动立即更新**：`ps5-blu-point-cn.exe --update`（源码版 `python3 ps5jail.py --update`），显示结果后退出；启动横幅也会标出当前热补丁版本。
 - **跳过本次联网检查**：`--no-update`；**完全禁用热更新**：设置环境变量 `PS5JAIL_NO_HOT=1`。
 - **更换更新源**（例如你自己的 fork）：设置环境变量 `PS5JAIL_UPDATE_REPO=owner/repo`。
