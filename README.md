@@ -83,8 +83,9 @@ ps5-blu-point-cn.exe --target-ip 192.168.0.108 :: 可选：直接指定 PS5 IP
 
 默认开启：启动时与常驻监听的 PS5 离线等待期间，每 6 小时最多检查一次上游仓库 `Gl0ttis/ps5-blu-point` 的最新提交，有新提交时自动下载并启用，保存在 `%USERPROFILE%\.ps5-blu-point-cn\hot\`（Linux/macOS 为 `~/.ps5-blu-point-cn/hot/`）。断网、限流或校验失败时静默回退到内置版本（30 分钟后重试），不影响越狱。
 
-- **覆盖范围**：`offsets.py`、`kaslr_leak.py`、`chains/relapse_offsets.py` 与 `external/` 载荷 —— 上游新增固件支持或修正偏移量后，无需等待新版 exe 即可生效。
-- **不会被覆盖**：`exploit.py`、`poc.py`、`netenv.py` 等含本仓库 Windows 适配的文件，以及 `rop.py`、`chains/__init__.py`、`chains/relapse.py`、`chains/relapse_stages.py`（含本仓库的 11.60 停机修复）；旧版热补丁里遗留的这几个文件会自动清理，涉及这些的改动仍需重新发版。
+- **覆盖范围（黑名单模型，尽可能与上游同步）**：上游仓库中除下述排除项外的 **所有文件** 都会自动同步 —— 包括 `offsets.py`、`kaslr_leak.py`、`chains/relapse_offsets.py`、`external/` 载荷、`tools/` 开发工具，以及**上游未来新增的任何模块 / 目录**（import 查找器覆盖 hot/ 中实际存在的全部模块，新文件无需改代码即可被加载）。上游新增固件支持、修正偏移量或新增利用链数据后，无需等待新版 exe 即可生效。
+- **不会被覆盖（两类）**：① 本仓库深度改造 / 纯本地化的文件 —— `exploit.py`、`poc.py`、`vuln_test.py`、`ps5jail.py`、`auto_load.py`、`netenv.py`、`README.md`；② 含本仓库修复的核心利用链（钉死，import 时强制走内置版本）—— `rop.py`、`chains/__init__.py`、`chains/relapse.py`、`chains/relapse_stages.py`（含 11.60 停机修复等）。旧版热补丁里遗留的钉死文件会自动清理，涉及这些的改动仍需重新发版。
+- **安全防线**：所有 .py 先经 `compile()` 校验；标准库名永不从热补丁加载（含旧版 Python 兜底名单）；单文件 32MB / 单次更新 256MB 体积上限；临时目录解压 + 原子替换。
 - **常驻监听期间**：PS5 离线等待时每轮循环顺带在后台线程检查（受 6 小时间隔限制，不阻塞轮询；检测到有越狱子进程在跑时不替换文件），新补丁在下一次拉起 exploit 时生效，无需重启窗口。
 - **手动立即更新**：`ps5-blu-point-cn.exe --update`（源码版 `python3 ps5jail.py --update`），显示结果后退出；启动横幅也会标出当前热补丁版本。
 - **跳过本次联网检查**：`--no-update`；**完全禁用热更新**：设置环境变量 `PS5JAIL_NO_HOT=1`。
