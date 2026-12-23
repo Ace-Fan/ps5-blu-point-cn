@@ -1,22 +1,17 @@
 #!/usr/bin/env python3
 """热更新：启动时从上游仓库拉取最新版本，尽可能与上游保持同步。
 
-同步范围（黑名单模型）：上游仓库中除下列文件外的 **所有文件** 都会同步：
-  - DENY_FILES：本仓库深度改造 / 纯本地化的文件（exploit.py / poc.py /
-    vuln_test.py / ps5jail.py / auto_load.py 等），同步会丢失本地功能；
-  - PINNED：含本仓库修复的核心利用链（rop.py / chains/relapse.py /
-    chains/relapse_stages.py / chains/__init__.py），永远用内置版本。
-即 offsets.py、kaslr_leak.py、chains/relapse_offsets.py、external/*、
-tools/*，以及上游未来新增的任何模块/目录，都会自动跟上上游。
-
-工作原理：
-  - 下载到 ~/.ps5-blu-point-cn/hot/（与 exe 同目录无关，无需管理员权限）；
-  - activate() 在 sys.meta_path 最前面注册一个查找器，凡 hot/ 目录中存在的
-    模块（未命中 PINNED/DENY）都优先从 hot/ 加载（PyInstaller 冻结包同样
-    生效），上游新增的顶层模块/子包无需重新发版即可被 import；
-  - 校验：必需文件齐全、所有 .py 可通过 compile()、总体积上限，先解压到
-    临时目录再原子替换；
-  - 失败（断网、限流、文件损坏）静默回退到内置版本，不影响越狱。
+同步范围：上游 commit 中的 **所有文件** 都会进入本地热更体系：
+  - 可直接热替换的文件（offsets.py / kaslr_leak.py / chains/relapse_offsets.py /
+    external/* / tools/* / 上游未来新增的模块）写入 hot/，由 import 查找器
+    优先加载；
+  - 深度本地化或含本地修复、不能覆盖内置版的文件（exploit.py / poc.py /
+    vuln_test.py / rop.py / chains/relapse*.py 等），全部镜像保存在
+    hot/upstream_mirror/ 下，并对照构建时生成的 SHA-256 清单
+    （hot_builtins.py）做 **核心变更告警**：上游核心文件有改动时明确提示
+    「内置版未跟随，建议关注新版本」，不再静默忽略。
+安全防线：所有可直接热替换的 .py 先经 compile() 校验；标准库名永不从热补丁
+加载；单文件 32MB / 单次更新 256MB 体积上限；临时目录解压 + 原子替换。
 
 环境变量：
   PS5JAIL_NO_HOT=1            禁用热更（不检查也不加载 hot/）
@@ -45,15 +40,27 @@ RETRY_INTERVAL = 1800          # 检查/下载失败后的重试间隔：30 分�
 TIMEOUT = 8                    # 单次网络请求超时（秒）
 
 HOT_TOP = ('offsets', 'rop', 'kaslr_leak', 'chains')
-# 同步黑名单：这些文件即使上游存在也不拉取（本仓库深度改造 / 纯本地化，
-# 被覆盖会丢失中文交互、诊断、热更引导等本地功能）。
+# 镜像名单：这些文件不覆盖内置版本（深度本地化 / 含本地修复），但会镜像到
+# hot/upstream_mirror/ 下，并参与核心变更告警（对照 hot_builtins.py 清单）。
+MIRROR_FILES = (
+    'exploit.py', 'poc.py', 'vuln_test.py', 'README.md', '.gitignore',
+    'rop.py', 'chains/__init__.py', 'chains/relapse.py',
+    'chains/relapse_stages.py',
+)
+# 参与变更告警的核心代码文件（README / .gitignore 等非代码文件不告警）
+CORE_FILES = (
+    'exploit.py', 'poc.py', 'vuln_test.py', 'rop.py',
+    'chains/__init__.py', 'chains/relapse.py', 'chains/relapse_stages.py',
+)
+MIRROR_SUBDIR = 'upstream_mirror'
+# import 查找器强制走内置版本的模块（含镜像目录名，双保险）
 DENY_FILES = (
-    'README.md', '.gitignore',
     'exploit.py', 'poc.py', 'vuln_test.py',
     'ps5jail.py', 'auto_load.py', 'hotupdate.py', 'netenv.py',
+    MIRROR_SUBDIR,
 )
 REQUIRED = ('offsets.py', 'chains/relapse_offsets.py')
-# 含本仓库修复的利用链核心：除不下载外，import 时也强制走内置版本。
+# 含本仓库修复的利用链核心：import 时强制走内置版本；镜像变更时告警。
 PINNED = ('rop.py', 'chains/__init__.py', 'chains/relapse.py',
           'chains/relapse_stages.py')
 MAX_FILE_SIZE = 32 * 1024 * 1024      # 单文件上限 32MB
@@ -157,15 +164,13 @@ def latest_sha(repo=None, timeout=TIMEOUT):
 
 
 def _norm_member(name):
+    """归一化上游压缩包成员路径；除路径穿越外全部放行（镜像名单在 apply 时分流）。"""
     parts = [p for p in name.replace('\\', '/').split('/') if p not in ('', '.')]
     if '..' in parts:
         return None
     if len(parts) < 2:
         return None
-    rel = '/'.join(parts[1:])  # 去掉压缩包顶层的 ps5-blu-point-<sha>/ 目录
-    if rel in PINNED or rel in DENY_FILES:
-        return None
-    return rel
+    return '/'.join(parts[1:])  # 去掉压缩包顶层的 ps5-blu-point-<sha>/ 目录
 
 
 def _fetch_tree(repo, sha, timeout=30):
@@ -197,21 +202,49 @@ def _validate(files):
         if r not in files:
             raise RuntimeError('上游缺少必要文件 %s' % r)
     for rel, data in files.items():
-        if rel.endswith('.py'):
+        # 只对可直接热替换的 .py 做语法校验；镜像文件仅供比对，不影响更新
+        if rel.endswith('.py') and rel not in MIRROR_FILES:
             compile(data.decode('utf-8'), rel, 'exec')
 
 
+def _local_hashes():
+    """构建时生成的内置核心文件 SHA-256 清单（tools/gen_builtins.py 产出）。"""
+    try:
+        import hot_builtins
+        d = getattr(hot_builtins, 'HASHES', {})
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def _core_changed(mirror):
+    """对比镜像内容与内置清单，返回上游有改动的核心文件列表。"""
+    import hashlib
+    hashes = _local_hashes()
+    if not hashes:
+        return []
+    return sorted(
+        rel for rel in CORE_FILES
+        if rel in mirror and hashes.get(rel)
+        and hashlib.sha256(mirror[rel]).hexdigest() != hashes[rel])
+
+
 def apply_files(files, sha, repo=None):
-    files = {k: v for k, v in files.items() if k not in PINNED}
+    hot_files = {k: v for k, v in files.items() if k not in MIRROR_FILES}
+    mirror = {k: v for k, v in files.items() if k in MIRROR_FILES}
+    core_changed = _core_changed(mirror)
     os.makedirs(ROOT_DIR, exist_ok=True)
     stage = HOT_DIR + '.new'
     old = HOT_DIR + '.old'
     shutil.rmtree(stage, ignore_errors=True)
     os.makedirs(os.path.join(stage, 'chains'), exist_ok=True)
-    for rel, data in files.items():
-        if rel in PINNED:
-            continue
+    for rel, data in sorted(hot_files.items()):
         dst = os.path.join(stage, *rel.split('/'))
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        with open(dst, 'wb') as f:
+            f.write(data)
+    for rel, data in sorted(mirror.items()):
+        dst = os.path.join(stage, MIRROR_SUBDIR, *rel.split('/'))
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         with open(dst, 'wb') as f:
             f.write(data)
@@ -219,7 +252,9 @@ def apply_files(files, sha, repo=None):
         'sha': sha,
         'source': repo or UPDATE_REPO,
         'updated_at': int(time.time()),
-        'files': sorted(files),
+        'files': sorted(hot_files),
+        'mirrored': sorted(mirror),
+        'core_changed': core_changed,
     })
     shutil.rmtree(old, ignore_errors=True)
     if os.path.isdir(HOT_DIR):
@@ -252,8 +287,10 @@ class _HotFinder:
         if parts[0] in getattr(sys, 'stdlib_module_names', _STDLIB_FALLBACK):
             return None
         rel = '/'.join(parts)
-        # 包目录（如 chains/relapse）与模块文件（如 poc.py）两种形态都要排除
-        if (rel in PINNED or rel in DENY_FILES
+        # 包目录（如 chains/relapse）与模块文件（如 poc.py）两种形态都要排除；
+        # DENY 中的目录名（如 upstream_mirror）也要拦下其全部子模块
+        if (parts[0] in DENY_FILES
+                or rel in PINNED or rel in DENY_FILES
                 or rel + '.py' in PINNED or rel + '.py' in DENY_FILES):
             return None
         base = os.path.join(self.root, *parts)
@@ -354,7 +391,8 @@ def refresh(force=False, verbose=False, auto=False, can_swap=None):
                 print('[hotupdate] 检查失败：%s' % e)
             activate()
             return None
-        if meta.get('sha') == sha and meta.get('source') == UPDATE_REPO and hot_ready():
+        if (meta.get('sha') == sha and meta.get('source') == UPDATE_REPO
+                and meta.get('mirrored') is not None and hot_ready()):
             _mark_ok()
             activate()
             if verbose:
@@ -371,10 +409,17 @@ def refresh(force=False, verbose=False, auto=False, can_swap=None):
         apply_files(files, sha, UPDATE_REPO)
         _mark_ok()
         activate()
-        print('[hotupdate] 已热更新到上游 %s（%d 个文件），保存在 %s'
-              % (sha[:8], len(files), HOT_DIR))
+        meta = _load_json(META_FILE)
+        n_hot = len(meta.get('files') or [])
+        n_mirror = len(meta.get('mirrored') or [])
+        print('[hotupdate] 已热更新到上游 %s（%d 个文件可热替换，%d 个核心文件已镜像），保存在 %s'
+              % (sha[:8], n_hot, n_mirror, HOT_DIR))
         if commit_msg:
             print('[hotupdate] 上游提交：%s' % commit_msg[:80])
+        changed = meta.get('core_changed') or []
+        if changed:
+            print('[hotupdate] [!] 上游核心文件有改动（内置版未跟随）：%s' % ', '.join(changed))
+            print('[hotupdate] [!] 这些文件含本仓库修复，不会被覆盖；建议关注上游新版本并评估合并。')
         return 'updated'
     except Exception as e:
         try:
