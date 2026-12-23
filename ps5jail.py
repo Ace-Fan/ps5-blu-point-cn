@@ -871,7 +871,11 @@ def daemon_loop(args):
             continue
 
         if state == 'jailed':
-            log('9021 closed (PS5 rebooted?), listening again')
+            log('9021 closed while PS5 still online (rebooted, or jail state lost) - '
+                'settle 20s before re-listening')
+            time.sleep(20)
+            state = 'retry'
+            continue
         first_check = False
         pm_pushed = False
         rc, log_path = run_once(args)
