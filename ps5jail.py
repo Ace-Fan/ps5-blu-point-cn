@@ -905,8 +905,12 @@ def main():
         print('  ! 需要管理员权限才能发送原始 ICMPv6 报文（UAC 已取消）。'
               '请重新运行并在弹窗中点击「是」。')
         return 1
+    if '--version' not in sys.argv[1:]:
+        print('PS5Jail v%s  by %s' % (VERSION, AUTHOR), flush=True)
     ap = argparse.ArgumentParser(
         description='PS5 auto jailbreak tool v%s by %s' % (VERSION, AUTHOR))
+    ap.add_argument('--version', action='version',
+                    version='PS5Jail v%s  by %s' % (VERSION, AUTHOR))
     ap.add_argument('--firmware', default=None, help='PS5 firmware, e.g. 11.60')
     ap.add_argument('--no-prompt', action='store_true', help='do not ask firmware')
     ap.add_argument('--iface', default=None,

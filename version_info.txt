@@ -19,11 +19,13 @@ VSVersionInfo(
           StringStruct('FileDescription', 'PS5Jail - PS5 auto jailbreak tool (DHCPv6)'),
           StringStruct('FileVersion', '1.0.0.0'),
           StringStruct('InternalName', 'PS5Jail'),
-          StringStruct('LegalCopyright', 'Copyright (C) 2026 songwufan (品技论坛) QQ 396989406'),
+          StringStruct('LegalCopyright', 'Copyright (C) 2026 品技论坛-songwufan QQ 396989406'),
           StringStruct('OriginalFilename', 'PS5Jail.exe'),
           StringStruct('ProductName', 'PS5Jail'),
           StringStruct('ProductVersion', '1.0.0.0'),
-          StringStruct('Comments', 'Author: 品技论坛 - songwufan  QQ: 396989406')
+          StringStruct('Comments', '作者：品技论坛 - songwufan  QQ 396989406'),
+          StringStruct('Author', '品技论坛 - songwufan  QQ 396989406'),
+          StringStruct('LegalTrademarks', '品技论坛-songwufan QQ 396989406')
         ]
       )
     ]),
