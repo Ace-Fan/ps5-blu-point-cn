@@ -216,41 +216,202 @@ def _patch_data():
 
 
 def _merge3(base, local, upstream):
-    """三方合并（diff3 语义）。参数均为行列表（保留换行符）。
+    """三方合并（块级 diff3 语义）。参数均为行列表（保留换行符）。
 
+    同步锚点只取「基线同一区段同时被本地与上游匹配」的块级重叠，
+    而非逐行匹配——避免在整段重写的区域内被偶然相同的行"缝合"，
+    静默拼接出两方各取一半的坏代码（曾导致合并结果丢失 N 计算）。
     规则：本地未改 → 跟随上游；上游未改 / 双方一致 → 保留本地；
-    双方都改且不同 → 冲突，保留本地版（个性化优先）。
+    双方都改且不同 → 冲突，保留本地版（个性化优先，安全不丢逻辑）。
     返回 (合并后的行列表, 冲突数)。
     """
-    ma = {}
-    for i, j, n in difflib.SequenceMatcher(None, base, local).get_matching_blocks():
-        for k in range(n):
-            ma[i + k] = j + k
-    mb = {}
-    for i, j, n in difflib.SequenceMatcher(None, base, upstream).get_matching_blocks():
-        for k in range(n):
-            mb[i + k] = j + k
-    sync = sorted(i for i in ma if i in mb)
+    sm_l = difflib.SequenceMatcher(None, base, local).get_matching_blocks()
+    sm_u = difflib.SequenceMatcher(None, base, upstream).get_matching_blocks()
+    anchors = []                       # (b0, b1, l0, u0)：基线区段 → 本地/上游起点
+    li = ui = 0
+    while li < len(sm_l) and ui < len(sm_u):
+        bl, bu = sm_l[li], sm_u[ui]
+        lo = max(bl.a, bu.a)
+        hi = min(bl.a + bl.size, bu.a + bu.size)
+        if hi > lo:                    # 双方在基线同一区段均有匹配 → 同步块
+            anchors.append((lo, hi,
+                            bl.b + (lo - bl.a),
+                            bu.b + (lo - bu.a)))
+        if bl.a + bl.size <= bu.a + bu.size:
+            li += 1
+        if bu.a + bu.size <= bl.a + bl.size:
+            ui += 1
     out = []
     conflicts = 0
     pb = pa = pu = 0
-    for s in sync + [len(base)]:
-        a_end = ma[s] if s in ma else len(local)
-        u_end = mb[s] if s in mb else len(upstream)
-        cb = base[pb:s]
-        ca = local[pa:a_end]
-        cu = upstream[pu:u_end]
+    for b0, b1, l0, u0 in anchors + [(len(base), len(base),
+                                      len(local), len(upstream))]:
+        cb = base[pb:b0]
+        ca = local[pa:l0]
+        cu = upstream[pu:u0]
         if cb == ca:                     # 本地未改动 → 跟随上游
             out.extend(cu)
         elif cb == cu or ca == cu:       # 上游未改动 / 双方一致 → 保留本地
             out.extend(ca)
-        else:                            # 双方都改了 → 冲突，保留本地
+        else:                            # 双方都改了 → 冲突，保守保留本地
             out.extend(ca)
             conflicts += 1
-        if s in ma:
-            out.append(base[s])
-            pb, pa, pu = s + 1, ma[s] + 1, mb[s] + 1
+        if b0 < len(base):
+            out.extend(base[b0:b1])      # 同步块：三方内容一致
+            n = b1 - b0
+            pb, pa, pu = b1, l0 + n, u0 + n
     return out, conflicts
+
+
+def _unbound_names(src):
+    """粗粒度'未赋值先使用'检查（防合并静默丢代码）。
+
+    返回可疑的 (函数名, 变量名) 列表。规则：
+    - 全文件任意 import / 模块作用域赋值 / `global` 声明 / 内建 / __file__
+      等视为全局可用；含 star import 的文件无法静态判定 → 跳过；
+    - 函数作用域：参数、普通赋值、for/with/except 绑定、推导式目标、
+      global/nonlocal 声明、嵌套 def/class 名视为已定义，嵌套函数可引用
+      外层闭包名；
+    - 仅有增广赋值（如 N -= x）的名字：首次增广赋值必须先于首次使用，
+      否则判定可疑（现实案例：merge 丢块后 `N -= adj` 在使用之后）。
+    UnboundLocalError 这类语法合法的坏合并由此拦截。
+    """
+    import builtins as _bi
+    try:
+        tree = ast.parse(src)
+    except Exception:
+        return []
+    bi = set(dir(_bi)) | {'__file__', '__name__', '__doc__', '__package__'}
+    for n in ast.walk(tree):
+        if isinstance(n, ast.ImportFrom) and any(
+                a.name == '*' for a in n.names):
+            return []                    # star import：无法静态判定全局名
+    g = set(bi)
+    declared_global = set()
+
+    def walk_scope(n, in_func):
+        """收集全局可用名：任意位置 import、global 声明、模块作用域赋值。"""
+        for c in ast.iter_child_nodes(n):
+            if isinstance(c, (ast.Import, ast.ImportFrom)):
+                for a in c.names:
+                    if a.name != '*':
+                        g.add((a.asname or a.name).split('.')[0])
+                continue
+            if isinstance(c, (ast.Global, ast.Nonlocal)):
+                declared_global.update(c.names)
+                continue
+            if isinstance(c, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                if not in_func:
+                    g.add(c.name)
+                walk_scope(c, True)
+                continue
+            if isinstance(c, ast.Lambda):
+                walk_scope(c, True)
+                continue
+            if isinstance(c, ast.ClassDef):
+                if not in_func:
+                    g.add(c.name)
+                walk_scope(c, in_func)   # 类体近似视为所在作用域
+                continue
+            if isinstance(c, ast.Name) and isinstance(c.ctx, ast.Store):
+                if not in_func:
+                    g.add(c.id)
+            walk_scope(c, in_func or isinstance(
+                c, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)))
+
+    walk_scope(tree, False)
+    g |= declared_global
+
+    bad = []
+
+    def check_fn(fn, closure):
+        """分析单个函数作用域；嵌套函数以本作用域定义为闭包递归分析。"""
+        hard = set(closure)
+        first_aug = {}
+        seq = []
+
+        def gather(n):
+            for c in ast.iter_child_nodes(n):
+                if isinstance(c, (ast.FunctionDef, ast.AsyncFunctionDef,
+                                  ast.Lambda)):
+                    if hasattr(c, 'name'):
+                        hard.add(c.name)
+                    continue             # 嵌套函数体另行递归分析
+                if isinstance(c, ast.ClassDef):
+                    hard.add(c.name)
+                    gather(c)
+                    continue
+                if isinstance(c, (ast.Global, ast.Nonlocal)):
+                    hard.update(c.names)
+                elif isinstance(c, (ast.Import, ast.ImportFrom)):
+                    for a in c.names:
+                        if a.name != '*':
+                            hard.add((a.asname or a.name).split('.')[0])
+                elif isinstance(c, ast.Assign):
+                    for t in c.targets:
+                        for x in ast.walk(t):
+                            if isinstance(x, ast.Name):
+                                hard.add(x.id)
+                elif isinstance(c, ast.AnnAssign):
+                    if isinstance(c.target, ast.Name) and c.value is not None:
+                        hard.add(c.target.id)
+                elif isinstance(c, ast.AugAssign):
+                    if isinstance(c.target, ast.Name):
+                        first_aug.setdefault(c.target.id, len(seq))
+                elif isinstance(c, (ast.For, ast.AsyncFor)):
+                    for x in ast.walk(c.target):
+                        if isinstance(x, ast.Name):
+                            hard.add(x.id)
+                elif isinstance(c, (ast.With, ast.AsyncFor)):
+                    for i in c.items:
+                        if i.optional_vars is not None:
+                            for x in ast.walk(i.optional_vars):
+                                if isinstance(x, ast.Name):
+                                    hard.add(x.id)
+                elif isinstance(c, ast.comprehension):
+                    for x in ast.walk(c.target):
+                        if isinstance(x, ast.Name):
+                            hard.add(x.id)
+                elif isinstance(c, ast.ExceptHandler):
+                    if c.name:
+                        hard.add(c.name)
+                seq.append(c)
+                gather(c)
+
+        for a in (fn.args.args + fn.args.kwonlyargs):
+            hard.add(a.arg)
+        for extra in (fn.args.vararg, fn.args.kwarg):
+            if extra:
+                hard.add(extra.arg)
+        gather(fn)
+        for idx, c in enumerate(seq):
+            if isinstance(c, ast.Name) and isinstance(c.ctx, ast.Load):
+                nid = c.id
+                if nid in hard or nid in g:
+                    continue
+                if nid in first_aug and first_aug[nid] < idx:
+                    continue             # 增广赋值先于本次使用
+                bad.append((fn.name, nid))
+        def child_fns(n):
+            for c in ast.iter_child_nodes(n):
+                if isinstance(c, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    yield c
+                elif isinstance(c, ast.ClassDef):
+                    yield from child_fns(c)
+
+        for sub in child_fns(fn):
+            check_fn(sub, hard)              # 闭包 = 本作用域已定义名
+
+    def top_fns(n):
+        for c in ast.iter_child_nodes(n):
+            if isinstance(c, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                yield c
+            elif isinstance(c, ast.ClassDef):
+                yield from top_fns(c)
+
+    for fn in top_fns(tree):
+        check_fn(fn, set())
+    return bad
 
 
 def _top_names(src):
@@ -312,6 +473,11 @@ def _merge_patched(files):
                                     up.splitlines(True))
             msrc = ''.join(mlines)
             compile(msrc, rel, 'exec')
+            # 语义回归校验：未赋值先使用（合并静默丢代码的特征）直接拦截
+            bad = _unbound_names(msrc)
+            if bad:
+                raise RuntimeError('合并结果存在未赋值先使用: %s'
+                                   % (bad[:3],))
             # 接口回归校验：本地版顶层符号不能在合并结果中丢失
             if not _top_names(local) <= _top_names(msrc):
                 raise RuntimeError('合并结果丢失本地顶层符号')
@@ -422,12 +588,41 @@ class _HotFinder:
         if os.path.isfile(pkg):
             if '/'.join(parts) + '/__init__.py' in PINNED:
                 return None
+            if self._invalid(fullname, pkg):
+                return None
             return importlib.util.spec_from_file_location(
                 fullname, pkg, submodule_search_locations=[base])
         mod = base + '.py'
         if os.path.isfile(mod):
+            if self._invalid(fullname, mod):
+                return None
             return importlib.util.spec_from_file_location(fullname, mod)
         return None
+
+    _rejected = set()
+
+    @classmethod
+    def _invalid(cls, fullname, path):
+        """加载前语义校验：热文件若'未赋值先使用'（坏合并特征）则拒绝，
+        回落内置版本并告警。防止磁盘上遗留的历史坏合并文件生效。"""
+        if fullname in cls._rejected:
+            return True
+        try:
+            src = open(path, encoding='utf-8', errors='replace').read()
+            compile(src, path, 'exec')
+            bad = _unbound_names(src)
+        except Exception:
+            bad = ['<compile>']
+        if bad:
+            if fullname not in cls._rejected:
+                cls._rejected.add(fullname)
+                try:
+                    print('[热更新] ⚠ %s 语义校验未通过 %s，本次回落内置版本'
+                          % (fullname, bad[:2]))
+                except Exception:
+                    pass
+            return True
+        return False
 
 
 def _purge_pinned():

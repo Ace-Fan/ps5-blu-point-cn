@@ -1212,7 +1212,7 @@ def wait_msg(sock, types, timeout=30, ra_interval=0, do_arp_scan=False):
 
         rem = deadline - time.time()
         if IS_WINDOWS:
-            sock.settimeout(min(rem, 1.0))
+            sock.settimeout(max(0.05, min(rem, 1.0)))
             try:
                 data, addr = sock.recvfrom(9000)
             except (socket.timeout, OSError):
