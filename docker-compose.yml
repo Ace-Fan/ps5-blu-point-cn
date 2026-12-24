@@ -1,0 +1,30 @@
+# ps5-blu-point-cn Docker Compose（仅 Linux 主机）
+#
+#   docker compose run --rm ps5-jail                 # 交互模式（推荐首次使用）
+#   docker compose run --rm ps5-jail --list-ifaces   # 查看容器可见的网卡
+#   docker compose run --rm ps5-jail --verify --target-ip 10.77.0.2
+#
+# 说明：host 网络模式下容器与宿主机共用网卡/端口，才能直接向局域网发 ICMPv6 RA
+# 并接收 PS5 的 DHCPv6 Solicit；Docker Desktop（macOS/Windows）不支持这种直通。
+services:
+  ps5-jail:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: ps5-blu-point-cn:2.0.0
+    container_name: ps5-blu-point-cn
+    network_mode: host
+    cap_add:
+      - NET_RAW
+      - NET_ADMIN
+    stdin_open: true
+    tty: true
+    restart: unless-stopped
+    volumes:
+      - ./docker-data:/data
+    environment:
+      - TZ=Asia/Shanghai
+      # 无法访问 GitHub 或不想自动热更新时设为 1
+      # - PS5JAIL_NO_HOT=1
+    # 常驻参数（按需取消注释并改成自己的网卡/固件/IP）：
+    # command: ["--iface", "eth0", "--firmware", "11.60", "--target-ip", "10.77.0.2", "--no-prompt"]

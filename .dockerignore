@@ -1,0 +1,31 @@
+.git
+.gitignore
+.gitattributes
+__pycache__
+**/__pycache__
+*.pyc
+*.pyo
+*.swp
+*.swo
+*~
+.DS_Store
+.env
+
+# 发布产物 / 构建中间物
+*.exe
+*.zip
+*.tar
+*.tar.gz
+*.tgz
+build/
+dist/
+*.spec
+release/
+release-v*/
+
+# 本地运行时数据与日志
+docker-data/
+.rejail_firmware
+.rejail_target
+.rejail_iface
+*.log

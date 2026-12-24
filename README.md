@@ -79,6 +79,32 @@ ps5-blu-point-cn.exe --target-ip 192.168.0.108 :: 可选：直接指定 PS5 IP
 
 随后直接开启 PS5 即可（到登录界面即会自动触发越狱；**autoload.txt 中的 ELF 会等到你登录进入主页后才开始加载**，判定依据为 `messages.db` 的修改时间晚于本次开机，登录界面停留多久都不会提前加载）。
 
+### Docker（Linux 主机 / NAS / 软路由）
+
+提供 `Dockerfile` 与 `docker-compose.yml`，镜像只含 Python 3.12 + `ip`/`ping`，无 pip 依赖、无 Scapy/Npcap。**仅适用于 Linux 宿主机**（使用 `--network host` 共享宿主机局域网接口与端口）；Docker Desktop（macOS/Windows）运行在虚拟机中，容器拿不到真实局域网的二层链路，发出的 RA 无法到达 PS5，请改用 exe 或源码版。
+
+```bash
+# 方式一：加载发布的多架构镜像后直接运行（交互式；首次自动列出网卡/固件）
+docker load -i ps5-blu-point-cn-docker-amd64.tar.gz   # 或 ps5-blu-point-cn-docker-arm64.tar.gz
+docker run --rm -it --network host --cap-add NET_RAW --cap-add NET_ADMIN \
+  -v "$PWD/docker-data:/data" ps5-blu-point-cn:2.0.0
+
+# 方式二：用 compose（首次交互运行；常驻前在 compose 里取消 command 注释）
+docker compose run --rm ps5-jail
+docker compose run --rm ps5-jail --list-ifaces
+
+# 方式三：从源码构建（默认官方源；国内网络可指定镜像加速）
+docker build --build-arg BASE_IMAGE=dockerproxy.net/library/python:3.12-slim-bookworm \
+  -t ps5-blu-point-cn:2.0.0 .
+```
+
+- 交互流程与 Windows exe 一致：列出宿主机可见网卡 → 选直连/同 LAN 的网卡（多网口或软路由常见 `br-lan`、`ovs_eth0`、`eth0`）→ 选固件 → 常驻监听（PS5 重启/联网后自动越狱并自动加载 ELF）。
+- 非交互 / 常驻：在参数后追加 `--iface eth0 --firmware 11.60 --target-ip 10.77.0.2 --no-prompt`（compose 用户取消 `command:` 一行的注释）；`--no-prompt` 未给 `--firmware` 时沿用上次记录/默认 11.60。
+- 持久化：`/data` 保存记住的网卡/固件/PS5 IP 与热更新缓存（compose 中映射到 `./docker-data`）。首次运行若目录不存在会自动创建。
+- 常用检查：`docker compose run --rm ps5-jail --verify --target-ip 10.77.0.2`、`--autoload`、`--update`；离线或不想联网热更新：`-e PS5JAIL_NO_HOT=1`。
+- 共存注意：宿主机若已有 DHCPv6 服务（`odhcpd`、`dnsmasq`、`systemd-networkd` 的 DHCPv6 客户端等），会占用 UDP 546/547 或抢答 RA，请在所选 LAN 口停用其 DHCPv6/RA，或换一个干净网口。容器需要 `root + NET_RAW + NET_ADMIN + host 网络`，等价于宿主机网络权限，请仅在可信局域网使用。
+- 架构：发布 tar 提供 `linux/amd64` 与 `linux/arm64`（适配 x86/ARM NAS 与软路由）；`Dockerfile` 所用基础镜像同时支持 `linux/arm/v7`，可自行 `docker buildx build --platform linux/arm/v7 -t ps5-blu-point-cn:2.0.0 .` 构建。
+
 ### 热更新（自动获取上游最新支持）
 
 默认开启：启动时与常驻监听的 PS5 离线等待期间，每 6 小时最多检查一次上游仓库 `Gl0ttis/ps5-blu-point` 的最新提交，有新提交时自动下载并启用，保存在 `%USERPROFILE%\.ps5-blu-point-cn\hot\`（Linux/macOS 为 `~/.ps5-blu-point-cn/hot/`）。断网、限流或校验失败时静默回退到内置版本（30 分钟后重试），不影响越狱。
@@ -169,6 +195,7 @@ sudo python3 exploit.py --relay --target-ip <PS5的IPv4> --iface <本机网卡>
 | `tools/verify_offsets.py` | 对照原始 SPRX 文件离线校验全部偏移量的字节模式 |
 | `tools/replay_chain.py` | 在 Unicorn 中重放 ROP 链，校验系统调用参数并跟踪 fd |
 | `external/` | 第三方载荷：[kexp](https://github.com/ufm42/kexp)、[elfldr](https://github.com/ps5-payload-dev/elfldr)、提权后 shellcode |
+| `Dockerfile` / `docker-compose.yml` | Linux 主机的 Docker 镜像定义与编排（host 网络 + 原始套接字能力，含持久化 `/data`） |
 
 ## 用法
 
@@ -241,6 +268,7 @@ Get-NetAdapter | Format-Table Name, InterfaceIndex, Status, LinkSpeed
 - Linux / macOS / Windows：需 root / 管理员权限以发送原始 ICMPv6 套接字（`sudo`）；Linux/macOS 无需额外 Python 包
 - Windows：以管理员身份运行即可，无需额外 Python 包或 Npcap；用源码 `python ps5jail.py` 运行时若当前不是管理员，会自动弹出 UAC 申请提权并以管理员身份重新启动自身（`exploit.py`/`poc.py`/`vuln_test.py` 同样）；若直连 PS5 的网卡禁用了 IPv6，请在适配器属性中启用（发送 RA 需要链路本地 IPv6 地址）
 - 路由器 LAN 模式：PS5 与主机处于同一二层域（交换机、路由器 LAN 口或 Wi-Fi）；跨网段模式：路由器需配置 DHCPv6 中继
+- Docker（仅 Linux 宿主机 / NAS / 软路由）：`--network host --cap-add NET_RAW --cap-add NET_ADMIN`，镜像内已装所需系统工具，无需另装 Python；macOS/Windows 的 Docker Desktop 因网络隔离不能使用（请用 exe 或源码版），详见下文 Docker 章节
 
 ## 工作原理
 
