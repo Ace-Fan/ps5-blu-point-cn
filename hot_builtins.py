@@ -5,7 +5,7 @@ HASHES = {
     'poc.py': '54e277773db73af01109251a130c029d5948e3bec8a41af72d74989a6ff64550',
     'vuln_test.py': '1461d3527eb58afe072e3913ce7b02b11062f5c498c20b33510796f44d7f2e7a',
     'rop.py': 'b9375cd94d2497c74eede9cebec95d78e6813a150b89cef374315f16e6cab954',
-    'chains/__init__.py': '80e4fd20f8ffa90b0e308dffb6ab03985073e139e1382c8e19ec961e41f540da',
     'chains/relapse.py': '97c1ba8d417d1310b7f3294248fe896733afb4dfc6d07a10264d573b4ec7d219',
     'chains/relapse_stages.py': 'cfe7e757bb88fe6f43f0846a3ec30add58ab6d5d43c3a958760600e1ce4980db',
+    'chains/__init__.py': '80e4fd20f8ffa90b0e308dffb6ab03985073e139e1382c8e19ec961e41f540da',
 }

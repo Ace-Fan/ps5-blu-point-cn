@@ -11,17 +11,10 @@ import os
 import subprocess
 import sys
 
-# 参与三方合并热更的文件：这些文件在本地有个性化修改，且上游存在同名文件。
-# 与 hotupdate.PATCHED 保持一致。
-PATCHED = (
-    'exploit.py',
-    'poc.py',
-    'vuln_test.py',
-    'rop.py',
-    'chains/__init__.py',
-    'chains/relapse.py',
-    'chains/relapse_stages.py',
-)
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+from hotupdate import PATCHED  # noqa: E402  单一定义来源（合并候选清单）
 
 HEADER = '"""自动生成：核心文件的上游基线与本地版文本（tools/gen_patches.py）。\n\n不要手工编辑；构建前运行 `python tools/gen_patches.py` 重新生成。\n"""\n\n'
 
@@ -34,14 +27,13 @@ def main():
     entries = []
     for rel in PATCHED:
         base = git('show', 'origin/main:' + rel)
-        with open(rel, 'rb') as f:
+        with open(os.path.join(ROOT, rel), 'rb') as f:
             local = f.read()
         same = '  # 上游基线与本地一致' if base == local else ''
         entries.append('    %r: (%r, %r),%s' % (rel, base.decode('utf-8'),
                                                 local.decode('utf-8'), same))
     body = HEADER + 'FILES = {\n' + '\n'.join(entries) + '\n}\n'
-    out = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                       'hot_patches.py')
+    out = os.path.join(ROOT, 'hot_patches.py')
     with open(out, 'w', encoding='utf-8', newline='\n') as f:
         f.write(body)
     print('生成 %s（%d 个文件）' % (out, len(PATCHED)))

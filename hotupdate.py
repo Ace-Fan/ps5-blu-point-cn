@@ -16,6 +16,14 @@
 单文件 32MB / 单次更新 256MB 体积上限；临时目录解压 + 原子替换；
 chains/__init__.py 永不热替换（内置包 + 热子模块的混合加载才安全）。
 
+可靠性机制：
+  - 本地构建指纹（local_fp）：清单记录构建时本地核心文件指纹，升级本地
+    版本后旧热覆盖层自动失效（回落内置版），联网后重新三方合并；
+  - 文件级哈希（file_hashes）：每次加载前校验 hot/ 内文件完整匹配清单，
+    缺失/损坏/被改动时整体回落内置版，避免混用两个版本；
+  - 跨进程锁（refresh.lock）：后台线程与 exploit 子进程不会并发写 hot/；
+  - 变更摘要（changes）：记录本次同步新增/更新/删除了哪些文件。
+
 环境变量：
   PS5JAIL_NO_HOT=1            禁用热更（不检查也不加载 hot/）
   PS5JAIL_UPDATE_REPO=o/r     更换更新源（默认 Gl0ttis/ps5-blu-point）
@@ -23,6 +31,7 @@ chains/__init__.py 永不热替换（内置包 + 热子模块的混合加载才�
 
 import ast
 import difflib
+import hashlib
 import importlib.util
 import io
 import json
@@ -45,25 +54,33 @@ RETRY_INTERVAL = 1800          # 检查/下载失败后的重试间隔：30 分�
 TIMEOUT = 8                    # 单次网络请求超时（秒）
 
 # 参与三方合并热更的核心文件：本地有个性化修改、上游存在同名文件，与
-# tools/gen_patches.py 的 PATCHED 保持一致（基线/本地版内嵌在 hot_patches.py）。
+# tools/gen_patches.py（直接读取本常量）的清单保持一致（基线/本地版内嵌
+# 在 hot_patches.py）。
 PATCHED = (
     'exploit.py', 'poc.py', 'vuln_test.py', 'rop.py',
-    'chains/__init__.py', 'chains/relapse.py', 'chains/relapse_stages.py',
+    'chains/relapse.py', 'chains/relapse_stages.py',
 )
+# 永不热替换的文件：chains/__init__.py 必须走内置包，子模块才能在
+# 内置包与热补丁之间混合加载（反向混合会导致 ImportError）。
+PINNED = ('chains/__init__.py',)
+# 需要与内置版做哈希比对、上游有改动时告警的核心文件全集
+CORE_FILES = PATCHED + PINNED
 # 仅镜像参考、不参与合并的非代码文件
 MIRROR_FILES = ('README.md', '.gitignore')
 MIRROR_SUBDIR = 'upstream_mirror'
 # import 查找器强制走内置版本的模块（本地专属文件与镜像目录名）
 DENY_FILES = (
     'ps5jail.py', 'auto_load.py', 'hotupdate.py', 'netenv.py',
+    'verify.py', 'relapse.py', 'relapse_offsets.py', 'relapse_stages.py',
+    'ps5ctl.py', 'push_payload.py', 'rootd.py',
+    'tools/gen_patches.py', 'tools/gen_builtins.py',
     MIRROR_SUBDIR,
 )
 REQUIRED = ('offsets.py', 'chains/relapse_offsets.py')
-# 永不热替换的文件：chains/__init__.py 必须走内置包，子模块才能在
-# 内置包与热补丁之间混合加载（反向混合会导致 ImportError）。
-PINNED = ('chains/__init__.py',)
 MAX_FILE_SIZE = 32 * 1024 * 1024      # 单文件上限 32MB
 MAX_TOTAL_SIZE = 256 * 1024 * 1024    # 单次更新总体积上限 256MB
+LOCK_STALE = 600                      # 刷新锁最长持有 10 分钟（超时视为陈旧锁）
+LOCK_WAIT_VERBOSE = 5.0               # --update 等锁最长秒数（auto 不等，直接跳过）
 
 # 常见标准库顶层名（sys.stdlib_module_names 在 3.10+ 才有，旧版本用这份兜底，
 # 防止上游文件与标准库同名时在 meta_path 最前面遮蔽 stdlib）。
@@ -173,7 +190,23 @@ def _norm_member(name):
 
 
 def _fetch_tree(repo, sha, timeout=30):
-    raw = _http_get('https://codeload.github.com/%s/tar.gz/%s' % (repo, sha), timeout)
+    """下载上游该提交的完整快照（tar.gz），返回 {相对路径: bytes}。
+
+    失败自动重试一次；逐文件分块读取并即时限制体积（防压缩炸弹）。
+    """
+    raw = None
+    last = None
+    for attempt in (0, 1):
+        try:
+            raw = _http_get('https://codeload.github.com/%s/tar.gz/%s' % (repo, sha),
+                            timeout)
+            break
+        except Exception as e:
+            last = e
+            if attempt == 0:
+                time.sleep(1.5)
+    if raw is None:
+        raise last or RuntimeError('下载上游快照失败')
     files = {}
     total = 0
     with tarfile.open(fileobj=io.BytesIO(raw), mode='r:gz') as tf:
@@ -186,13 +219,21 @@ def _fetch_tree(repo, sha, timeout=30):
             f = tf.extractfile(m)
             if f is None:
                 continue
-            data = f.read()
-            if len(data) > MAX_FILE_SIZE:
-                raise RuntimeError('文件过大：%s' % rel)
-            total += len(data)
+            chunks = []
+            size = 0
+            while True:
+                chunk = f.read(256 * 1024)
+                if not chunk:
+                    break
+                size += len(chunk)
+                if size > MAX_FILE_SIZE:
+                    raise RuntimeError('文件过大：%s' % rel)
+                chunks.append(chunk)
+            total += size
             if total > MAX_TOTAL_SIZE:
-                raise RuntimeError('上游更新总体积超过上限（%dMB）' % (MAX_TOTAL_SIZE // (1024 * 1024)))
-            files[rel] = data
+                raise RuntimeError('上游更新总体积超过上限（%dMB）'
+                                   % (MAX_TOTAL_SIZE // (1024 * 1024)))
+            files[rel] = b''.join(chunks)
     return files
 
 
@@ -444,15 +485,15 @@ def _merge_patched(files):
     merged_info = {}
     failed = []
     mirror = {}
+    # PINNED：包 __init__ 永不热替换（见 PINNED 注释）；上游改动仅镜像告警
+    for rel in PINNED:
+        if rel in files:
+            out.pop(rel, None)
+            mirror[rel] = files[rel]
     for rel in PATCHED:
         if rel not in files:
             continue                      # 上游已删除该文件 → 内置版继续用
         up_raw = files[rel]
-        if rel == 'chains/__init__.py':
-            # 包 __init__ 永不热替换（见 PINNED 注释）；上游改动仅镜像告警
-            out.pop(rel, None)
-            mirror[rel] = up_raw
-            continue
         entry = data.get(rel)
         if not entry:
             out.pop(rel, None)
@@ -501,16 +542,56 @@ def _local_hashes():
         return {}
 
 
+def _local_fp():
+    """本地构建指纹：内置核心文件哈希清单的摘要（随本地代码更新而变）。
+
+    热补丁清单记录应用时的指纹；升级本地程序后指纹不匹配 → 旧合并产物
+    自动失效（回落内置版），联网后重新三方合并。
+    """
+    hashes = _local_hashes()
+    if not hashes:
+        return ''
+    raw = json.dumps(sorted(hashes.items()), separators=(',', ':'))
+    return hashlib.sha256(raw.encode('utf-8')).hexdigest()[:16]
+
+
 def _core_changed(mirror):
     """对比镜像内容与内置清单，返回上游有改动的核心文件列表。"""
-    import hashlib
     hashes = _local_hashes()
     if not hashes:
         return []
     return sorted(
-        rel for rel in PATCHED
+        rel for rel in CORE_FILES
         if rel in mirror and hashes.get(rel)
         and hashlib.sha256(mirror[rel]).hexdigest() != hashes[rel])
+
+
+def _manifest_problem(meta, fp=None):
+    """校验热补丁清单与 hot/ 内容一致性；返回 None 表示可用，否则返回原因文本。"""
+    if not meta or not meta.get('sha'):
+        return '尚无热补丁'
+    if not isinstance(meta.get('file_hashes'), dict):
+        return '旧格式清单（待重新同步）'
+    if fp is None:
+        fp = _local_fp()
+    if fp and meta.get('local_fp') != fp:
+        return '本地版本已更新，热补丁已过期（待重新同步）'
+    fh = meta['file_hashes']
+    for r in REQUIRED:
+        if r not in fh:
+            return '清单缺少必要文件 %s' % r
+    for rel, digest in fh.items():
+        p = os.path.join(HOT_DIR, *rel.split('/'))
+        if not os.path.isfile(p):
+            return '热文件缺失 %s' % rel
+        try:
+            with open(p, 'rb') as f:
+                data = f.read()
+        except Exception:
+            return '热文件不可读 %s' % rel
+        if hashlib.sha256(data).hexdigest() != digest:
+            return '热文件校验失败 %s' % rel
+    return None
 
 
 def apply_files(files, sha, repo=None, merged=None, failed=None, mirror=None):
@@ -521,6 +602,19 @@ def apply_files(files, sha, repo=None, merged=None, failed=None, mirror=None):
             mirror_all[rel] = files[rel]
             hot_files.pop(rel, None)
     core_changed = _core_changed(mirror_all)
+    # 与上一次清单对比，生成本次变更摘要（供用户核对同步了什么）
+    old_meta = _load_json(META_FILE)
+    old_fh = old_meta.get('file_hashes')
+    if not isinstance(old_fh, dict):
+        old_fh = {}
+    new_fh = {rel: hashlib.sha256(data).hexdigest()
+              for rel, data in sorted(hot_files.items())}
+    changes = {
+        'added': sorted(k for k in new_fh if k not in old_fh),
+        'changed': sorted(k for k in new_fh
+                          if k in old_fh and old_fh[k] != new_fh[k]),
+        'removed': sorted(k for k in old_fh if k not in new_fh),
+    }
     os.makedirs(ROOT_DIR, exist_ok=True)
     stage = HOT_DIR + '.new'
     old = HOT_DIR + '.old'
@@ -540,7 +634,10 @@ def apply_files(files, sha, repo=None, merged=None, failed=None, mirror=None):
         'sha': sha,
         'source': repo or UPDATE_REPO,
         'updated_at': int(time.time()),
+        'local_fp': _local_fp(),
         'files': sorted(hot_files),
+        'file_hashes': new_fh,
+        'changes': changes,
         'mirrored': sorted(mirror_all),
         'merged': dict(merged or {}),
         'merge_failed': sorted(failed or []),
@@ -642,13 +739,7 @@ def hot_ready():
     if _env_off():
         return False
     _purge_pinned()  # 尽力清理遗留文件；删不掉也不影响，查找器会跳过 PINNED
-    meta = _load_json(META_FILE)
-    if not meta.get('sha'):
-        return False
-    for r in REQUIRED:
-        if not os.path.isfile(os.path.join(HOT_DIR, *r.split('/'))):
-            return False
-    return True
+    return _manifest_problem(_load_json(META_FILE)) is None
 
 
 def activate():
@@ -664,23 +755,122 @@ def activate():
 
 def describe():
     meta = _load_json(META_FILE)
-    if not hot_ready():
-        return '未启用'
-    return '%s（%s）' % ((meta.get('sha') or '')[:8], time.strftime(
-        '%Y-%m-%d %H:%M', time.localtime(meta.get('updated_at') or 0)))
+    if hot_ready():
+        return '%s（%s）' % ((meta.get('sha') or '')[:8], time.strftime(
+            '%Y-%m-%d %H:%M', time.localtime(meta.get('updated_at') or 0)))
+    prob = _manifest_problem(meta) if meta else None
+    return '未启用（%s）' % prob if prob else '未启用'
 
 
-def _mark_ok():
+def _lock_path():
+    return os.path.join(ROOT_DIR, 'refresh.lock')
+
+
+def _acquire_lock(wait=0.0):
+    """跨进程互斥锁（目录原子创建）：防止后台线程与 exploit 子进程并发写 hot/。
+
+    只在等锁时短暂重试；陈旧锁（超时或持锁进程已退出）会被自动清理。
+    """
+    deadline = time.time() + max(0.0, wait)
+    while True:
+        try:
+            os.makedirs(ROOT_DIR, exist_ok=True)
+            os.mkdir(_lock_path())
+            try:
+                with open(os.path.join(_lock_path(), 'pid'), 'w') as f:
+                    f.write(str(os.getpid()))
+            except Exception:
+                pass
+            return True
+        except FileExistsError:
+            stale = False
+            try:
+                stale = time.time() - os.path.getmtime(_lock_path()) > LOCK_STALE
+            except Exception:
+                stale = False
+            if not stale:
+                try:
+                    pid = int(open(os.path.join(_lock_path(), 'pid')).read().strip())
+                    os.kill(pid, 0)
+                except ProcessLookupError:
+                    stale = True          # 持锁进程已不存在
+                except Exception:
+                    pass                  # 无权限/无 pid 文件：只能按时限判断
+            if stale:
+                shutil.rmtree(_lock_path(), ignore_errors=True)
+                continue
+            if time.time() >= deadline:
+                return False
+            time.sleep(0.25)
+        except Exception:
+            return False
+
+
+def _release_lock():
+    shutil.rmtree(_lock_path(), ignore_errors=True)
+
+
+def _mark_ok(fp=None, had_hot=None):
     state = _load_json(STATE_FILE)
     state['last_check'] = time.time()
+    if fp is not None:
+        state['checked_fp'] = fp
+    if had_hot is not None:
+        state['had_hot'] = bool(had_hot)
     _save_json(STATE_FILE, state)
 
 
-def _mark_fail():
+def _mark_fail(fp=None, had_hot=None):
     """失败后 30 分钟再重试（而不是等满 6 小时）。"""
     state = _load_json(STATE_FILE)
     state['last_check'] = time.time() - CHECK_INTERVAL + RETRY_INTERVAL
+    if fp is not None:
+        state['checked_fp'] = fp
+    if had_hot is not None:
+        state['had_hot'] = bool(had_hot)
     _save_json(STATE_FILE, state)
+
+
+def _should_skip_auto(state, now, fp, hot_ok):
+    """auto 模式是否跳过本次检查。
+
+    6 小时节流之外还要满足：
+      - 上次检查时的本地指纹与当前一致（升级本地版本后立即重新合并）；
+      - 上次检查时热补丁可用而今不可用（被删/损坏）时立即重检。
+    """
+    if now - float(state.get('last_check') or 0) >= CHECK_INTERVAL:
+        return False
+    if state.get('checked_fp') != fp:
+        return False
+    if state.get('had_hot') and not hot_ok:
+        return False
+    return True
+
+
+def _short_list(items, limit=6):
+    items = list(items)
+    if not items:
+        return ''
+    s = ', '.join(items[:limit])
+    if len(items) > limit:
+        s += ' 等共 %d 个' % len(items)
+    return s
+
+
+def _print_changes(changes, verbose=False):
+    if not isinstance(changes, dict):
+        return
+    changed = changes.get('changed') or []
+    added = changes.get('added') or []
+    removed = changes.get('removed') or []
+    if not (changed or added or removed):
+        return
+    parts = []
+    for label, keys in (('更新', changed), ('新增', added), ('移除', removed)):
+        if keys:
+            detail = '（%s）' % _short_list(keys) if verbose else ''
+            parts.append('%s %d%s' % (label, len(keys), detail))
+    print('[hotupdate] 本次变更：%s' % '、'.join(parts))
 
 
 def refresh(force=False, verbose=False, auto=False, can_swap=None):
@@ -691,67 +881,31 @@ def refresh(force=False, verbose=False, auto=False, can_swap=None):
     can_swap    ：可选回调；返回 False 表示当前有越狱进程在跑，先不替换 hot/。
     返回 'updated' / 'current' / None（未检查或失败）。
     """
+    fp, hot_ok = '', False
     try:
         if _env_off():
             if verbose:
                 print('[hotupdate] 已通过 PS5JAIL_NO_HOT 禁用热更新')
             return None
+        fp = _local_fp()
         state = _load_json(STATE_FILE)
-        now = time.time()
-        meta = _load_json(META_FILE)
-        if auto and not force and now - float(state.get('last_check') or 0) < CHECK_INTERVAL:
+        hot_ok = hot_ready()
+        if auto and not force and _should_skip_auto(state, time.time(), fp, hot_ok):
             activate()
             return None
-        if verbose:
-            print('[hotupdate] 更新源：%s' % UPDATE_REPO, flush=True)
+        if not _acquire_lock(LOCK_WAIT_VERBOSE if verbose else 0.0):
+            if verbose:
+                print('[hotupdate] 另一个进程正在检查热更新，本次跳过')
+            activate()
+            return None
         try:
-            sha, commit_msg = latest_commit(UPDATE_REPO)
-        except Exception as e:
-            _mark_fail()
-            if verbose:
-                print('[hotupdate] 检查失败：%s' % e)
-            activate()
-            return None
-        if (meta.get('sha') == sha and meta.get('source') == UPDATE_REPO
-                and 'merged' in meta and hot_ready()):
-            _mark_ok()
-            activate()
-            if verbose:
-                print('[hotupdate] 已是最新（上游 %s）' % sha[:8])
-            return 'current'
-        files = _fetch_tree(UPDATE_REPO, sha)
-        files, merged_info, failed, mirror = _merge_patched(files)
-        _validate(files)
-        if can_swap is not None and not can_swap():
-            _mark_fail()
-            if verbose:
-                print('[hotupdate] 当前有越狱进程在运行，稍后重试')
-            activate()
-            return None
-        apply_files(files, sha, UPDATE_REPO, merged=merged_info,
-                    failed=failed, mirror=mirror)
-        _mark_ok()
-        activate()
-        meta = _load_json(META_FILE)
-        n_hot = len(meta.get('files') or [])
-        merged = meta.get('merged') or {}
-        conf = {r: c for r, c in merged.items() if c}
-        print('[hotupdate] 已热更新到上游 %s（%d 个文件热替换，%d 个核心文件三方合并保留个性化），保存在 %s'
-              % (sha[:8], n_hot, len(merged), HOT_DIR))
-        if commit_msg:
-            print('[hotupdate] 上游提交：%s' % commit_msg[:80])
-        if conf:
-            print('[hotupdate] [!] 合并冲突（已保留本地个性化）：%s'
-                  % ', '.join('%s(%d 处)' % (r, c) for r, c in sorted(conf.items())))
-        mfailed = meta.get('merge_failed') or []
-        if mfailed:
-            print('[hotupdate] [!] 合并失败（内置版未跟随上游改动，已镜像供参考）：%s'
-                  % ', '.join(sorted(mfailed)))
-            print('[hotupdate] [!] 建议关注上游新版本并评估手动合并。')
-        return 'updated'
+            return _refresh_locked(force=force, verbose=verbose,
+                                   can_swap=can_swap, fp=fp, hot_ok=hot_ok)
+        finally:
+            _release_lock()
     except Exception as e:
         try:
-            _mark_fail()
+            _mark_fail(fp or None, hot_ok)
         except Exception:
             pass
         if verbose:
@@ -761,6 +915,59 @@ def refresh(force=False, verbose=False, auto=False, can_swap=None):
         except Exception:
             pass
         return None
+
+
+def _refresh_locked(force=False, verbose=False, can_swap=None, fp='', hot_ok=False):
+    """持锁状态下的实际检查/应用流程（调用方负责释放 refresh.lock）。"""
+    meta = _load_json(META_FILE)
+    if verbose:
+        print('[hotupdate] 更新源：%s' % UPDATE_REPO, flush=True)
+    try:
+        sha, commit_msg = latest_commit(UPDATE_REPO)
+    except Exception as e:
+        _mark_fail(fp, hot_ok)
+        if verbose:
+            print('[hotupdate] 检查失败：%s' % e)
+        activate()
+        return None
+    if (meta.get('sha') == sha and meta.get('source') == UPDATE_REPO
+            and 'merged' in meta and _manifest_problem(meta, fp) is None):
+        _mark_ok(fp, True)
+        activate()
+        if verbose:
+            print('[hotupdate] 已是最新（上游 %s）' % sha[:8])
+        return 'current'
+    files = _fetch_tree(UPDATE_REPO, sha)
+    files, merged_info, failed, mirror = _merge_patched(files)
+    _validate(files)
+    if can_swap is not None and not can_swap():
+        _mark_fail(fp, hot_ok)
+        if verbose:
+            print('[hotupdate] 当前有越狱进程在运行，稍后重试')
+        activate()
+        return None
+    apply_files(files, sha, UPDATE_REPO, merged=merged_info,
+                failed=failed, mirror=mirror)
+    _mark_ok(fp, True)
+    activate()
+    meta = _load_json(META_FILE)
+    n_hot = len(meta.get('files') or [])
+    merged = meta.get('merged') or {}
+    conf = {r: c for r, c in merged.items() if c}
+    print('[hotupdate] 已热更新到上游 %s（%d 个文件热替换，%d 个核心文件三方合并保留个性化），保存在 %s'
+          % (sha[:8], n_hot, len(merged), HOT_DIR))
+    if commit_msg:
+        print('[hotupdate] 上游提交：%s' % commit_msg[:80])
+    _print_changes(meta.get('changes'), verbose)
+    if conf:
+        print('[hotupdate] [!] 合并冲突（已保留本地个性化）：%s'
+              % ', '.join('%s(%d 处)' % (r, c) for r, c in sorted(conf.items())))
+    mfailed = meta.get('merge_failed') or []
+    if mfailed:
+        print('[hotupdate] [!] 合并失败（内置版未跟随上游改动，已镜像供参考）：%s'
+              % ', '.join(sorted(mfailed)))
+        print('[hotupdate] [!] 建议关注上游新版本并评估手动合并。')
+    return 'updated'
 
 
 def _async_worker(can_swap):
@@ -773,14 +980,14 @@ def _async_worker(can_swap):
 def refresh_async(can_swap=None):
     """后台线程做一次自动检查（不阻塞调用方）。
 
-    6 小时内已检查过、已有检查在跑、或已禁用热更新时直接返回 False。
+    本周期已检查过、已有检查在跑、或已禁用热更新时直接返回 False。
     """
     global _ASYNC_THREAD
     if _env_off():
         return False
     try:
         state = _load_json(STATE_FILE)
-        if time.time() - float(state.get('last_check') or 0) < CHECK_INTERVAL:
+        if _should_skip_auto(state, time.time(), _local_fp(), hot_ready()):
             return False
         with _ASYNC_LOCK:
             if _ASYNC_THREAD is not None and _ASYNC_THREAD.is_alive():
@@ -792,3 +999,61 @@ def refresh_async(can_swap=None):
         return True
     except Exception:
         return False
+
+
+def _status_text():
+    """人读状态摘要（python3 hotupdate.py 输出）。"""
+    lines = []
+    meta = _load_json(META_FILE)
+    fp = _local_fp()
+    prob = _manifest_problem(meta, fp) if meta else '尚无热补丁'
+    if _env_off():
+        st = '已禁用（PS5JAIL_NO_HOT）'
+    elif prob is None:
+        st = '已启用：上游 %s，应用时间 %s' % (
+            (meta.get('sha') or '')[:8],
+            time.strftime('%Y-%m-%d %H:%M:%S',
+                          time.localtime(meta.get('updated_at') or 0)))
+    else:
+        st = '未启用：%s' % prob
+    lines.append('状态：%s' % st)
+    lines.append('更新源：%s（每 %d 小时检查一次）' % (UPDATE_REPO,
+                                                     CHECK_INTERVAL // 3600))
+    lines.append('热目录：%s' % HOT_DIR)
+    if meta:
+        lines.append('上游提交：%s' % (meta.get('sha') or '-'))
+        lines.append('本地指纹：清单 %s / 当前 %s' % (
+            meta.get('local_fp') or '-', fp or '-'))
+        ch = meta.get('changes') or {}
+        lines.append('上次变更：更新 %d、新增 %d、移除 %d' % (
+            len(ch.get('changed') or []), len(ch.get('added') or []),
+            len(ch.get('removed') or [])))
+        merged = meta.get('merged') or {}
+        lines.append('三方合并：%s' % (
+            ', '.join('%s(%d 冲突)' % (r, c) for r, c in sorted(merged.items()))
+            or '无'))
+        mf = meta.get('merge_failed') or []
+        if mf:
+            lines.append('合并失败（回落内置）：%s' % ', '.join(mf))
+        cc = meta.get('core_changed') or []
+        if cc:
+            lines.append('内置版落后于上游的核心文件：%s' % ', '.join(cc))
+    state = _load_json(STATE_FILE)
+    if state.get('last_check'):
+        lines.append('上次检查：%s' % time.strftime(
+            '%Y-%m-%d %H:%M:%S', time.localtime(float(state['last_check']))))
+    return '\n'.join(lines)
+
+
+def _main(argv=None):
+    args = list(sys.argv[1:] if argv is None else argv)
+    if '--update' in args:
+        r = refresh(force=True, verbose=True)
+        print(_status_text())
+        return 0 if r in ('updated', 'current') else 1
+    print(_status_text())
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(_main())
