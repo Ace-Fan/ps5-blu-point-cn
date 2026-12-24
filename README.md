@@ -8,11 +8,11 @@ https://github.com/user-attachments/assets/3fa6a87e-b61e-4d9c-bab6-b09c4fc2942c
 
 **已在 PS5 系统软件 14.42 中修复。** 越界读取与栈溢出均已被修补。本版本仅供教育与归档研究 —— 若 PS5 为 14.42 或更高版本，这些漏洞已不存在。
 
-> **系统稳定性不作保证。** 本利用会劫持 `libSceNet` 定时器管理器线程中的 DHCPv6 定时器回调，并通过堆解链破坏定时器链与会话链表。虽然 `repair_net_state` 会清零被破坏的数据结构并释放 sceNetSync(3) 互斥锁，但被劫持的线程要么在无限睡眠中停机（halt），要么经 `scePthreadExit` 退出，网络栈内部仍会处于非标准状态。利用后登录 PSN、「测试互联网连接」及高网络负载操作可能出现异常或崩溃。越狱后仍建议不要长时间空置：**请勿进入待机模式（Rest Mode）**，用完选择「关闭电源」（彻底关机），重启后需要重新越狱；完全断电重启可恢复正常状态。
+> **系统稳定性不作保证。** 本利用会劫持 `libSceNet` 定时器管理器线程中的 DHCPv6 定时器回调，并通过堆解链破坏定时器链与会话链表。虽然 `repair_net_state` 会清零被破坏的数据结构并释放 sceNetSync(3) 互斥锁，但被劫持的线程要么在无限睡眠中停机（halt），要么经 `scePthreadExit` 退出，网络栈内部仍会处于非标准状态。利用后登录 PSN、「测试互联网连接」及高网络负载操作可能出现异常或崩溃。完全断电重启可恢复网络栈到正常状态；越狱状态在重启后失效，需要重新越狱。
 
 ## 本版本说明（v2.0.0 上游纯净引擎版）
 
-自 v2.0.0 起，利用引擎源码 **逐字跟随上游 `Gl0ttis/ps5-blu-point`**（`rop.py`、`offsets.py`、`chains/relapse.py`、`chains/relapse_stages.py`、`chains/relapse_offsets.py` 与上游 commit `2bc4f3f` 完全一致），不再携带本地引擎改动；上游的 2.00–14.00 全量固件偏移、`mov rdx,rsi` RSI 覆写回退与约 36 分钟停机修复均已内置。本地只保留**使用方式**：`ps5jail.py` 一键启动器、Windows exe 打包、全自动网卡/目标识别（`netenv.py`）、登录后自动加载 ELF（`auto_load.py`）、热更新（`hotupdate.py`）与全中文界面。`exploit.py`、`poc.py`、`vuln_test.py` 的利用逻辑与上游一致（上游自 `a6909e8` 分叉后未改动这三个文件），仅含汉化与使用层增强（Release 清租约、重发 Solicit 补发、软路由 DUID-LL 诊断等）。
+自 v2.0.0 起，利用引擎源码 **逐字跟随上游 `Gl0ttis/ps5-blu-point`**（`rop.py`、`offsets.py`、`kaslr_leak.py`、`chains/relapse.py`、`chains/relapse_stages.py`、`chains/relapse_offsets.py`、`tools/*` 与 `external/*` 与上游最新 commit `86f1dd3c` 完全一致），不再携带本地引擎改动；上游的 2.00–14.00 全量固件偏移、`mov rdx,rsi` RSI 覆写回退、约 36 分钟停机修复与 2.xx–5.xx `sync_obj_ptr` 修复均已内置。本地只保留**使用方式**：`ps5jail.py` 一键启动器、Windows exe 打包、全自动网卡/目标识别（`netenv.py`）、登录后自动加载 ELF（`auto_load.py`）、热更新（`hotupdate.py`）与全中文界面。`exploit.py`、`poc.py`、`vuln_test.py` 保留上游同一套利用逻辑，另含汉化与使用层增强（常驻监听与 Release 清租约、重发 Solicit 补发、`netenv` 网络层、2 个 `derive_N` 候选之外的 0x118 对齐补偿、软路由 DUID-LL 诊断等）。
 
 ## 漏洞详情
 
@@ -31,7 +31,6 @@ https://github.com/user-attachments/assets/3fa6a87e-b61e-4d9c-bab6-b09c4fc2942c
 | **2.00–5.50** | 19 个版本 | **完整越狱**（`mov rdx,rsi` 回退 + LC R8 JOP） | 5.02（KASLR 泄露已确认） |
 | **6.00–7.61** | 9 个版本 | **完整越狱**（LC R8 JOP 回退） | 7.20、7.40、7.61 |
 | **8.00–13.60** | 28 个版本 | **完整越狱**（DHCPv6 → KASLR → relapse → kexec） | 9.40、11.40、12.70、13.20、13.60 |
-| **14.00** | 1 个版本 | **DHCPv6 RCE**（用户态 PoC） | 通知 RCE 已在零售机实测；14.00 已修补 relapse |
 | **14.00** | 1 个版本 | **DHCPv6 RCE**（用户态 PoC） | 通知 RCE 已在零售机实测；14.00 已修补 relapse |
 | 14.10–14.23 | — | 已确认漏洞存在，偏移量未推导 | — |
 | 14.40 | — | **未知** | 需用漏洞检测确认是否已修补 |
