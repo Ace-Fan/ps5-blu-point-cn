@@ -55,9 +55,10 @@ TIMEOUT = 8                    # 单次网络请求超时（秒）
 
 # 参与三方合并热更的核心文件：本地有个性化修改、上游存在同名文件，与
 # tools/gen_patches.py（直接读取本常量）的清单保持一致（基线/本地版内嵌
-# 在 hot_patches.py）。
+# 在 hot_patches.py）。offsets.py 也在其中：本地承载上游尚无的 14.40 偏移，
+# 若按「纯数据文件」直接热替换会被上游版覆盖掉，故纳入三方合并保住本地条目。
 PATCHED = (
-    'exploit.py', 'poc.py', 'vuln_test.py', 'rop.py',
+    'exploit.py', 'poc.py', 'vuln_test.py', 'rop.py', 'offsets.py',
     'chains/relapse.py', 'chains/relapse_stages.py',
 )
 # 永不热替换的文件：chains/__init__.py 必须走内置包，子模块才能在

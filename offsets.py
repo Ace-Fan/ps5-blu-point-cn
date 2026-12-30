@@ -1,5 +1,17 @@
-"""Firmware-specific offsets for the DHCPv6 exploit chain (2.00–13.60).
-57 firmware versions across 4 offset tables:
+"""Firmware-specific offsets for the DHCPv6 exploit chain (2.00–14.40).
+58 firmware versions across the offset tables (KERNEL covers 2.00–13.60 only;
+14.00/14.40 are userland-PoC entries — the relapse kernel chain is patched).
+NOTE 14.40: 实测确认 14.40 的 IA_NA 子选项边界检查已修补越界读取，交互 1
+（ASLR 泄漏）永远拿不到 Request；此前 vuln_test 判为「DNS 9 选项栈溢出」的
+结果是 2s 瞬时丢包造成的误报（d2/d4/d5 复测 PS5 持续存活且正常回 Request，
+见 tools/probe1440.py），因此 14.40 目前没有已确认的可利用原语，仅保留漏洞
+排查（--leak-only / vuln_test.py）与静态偏移校验。另审计了入站报文全部分支：
+DHCPv6 仅走 0x1d560（只接受 msg type 2/7，Request 由解析后字段重建），RA/SLAAC
+走 0x218a7-0x22177（选项 length 非零、llen*8≤剩余、类型白名单 1/2/3/5/25，
+RDNSS 只取前 2 个地址写固定槽位，前缀选项固定 32B），均无越界读写或回显。
+SCENET['14.40'] 里的
+buf_recv/buf_hdr/data_start/timer_mgr/session_head 是从 14.00 挪用的占位值，
+静态分析已证明布局不同，完整利用链在 14.40 上不可用。LEAK_PATCHED 记录这类固件。
   SCENET     — libSceNet function addresses, PLT stubs, GOT entries, globals
   LC_GADGETS — libSceLibcInternal ROP gadgets (pop/pivot/store/call)
   LK_WRAPPERS — libkernel_sys syscall wrappers and JOP gadgets
@@ -12,8 +24,8 @@ Relapse kernel exploit offsets (sysctl OID addresses) in chains/relapse_offsets.
 SCENET = {
     '2.00': {
         'buf_recv': 0x45170, 'buf_hdr': 0x45148, 'data_start': 0x45160,
-        'timer_mgr': 0x610B0, 'session_head': 0x610A0,
-        'dispatcher': 0x17240, 'sendnotif': 0x151C0, 'build_request': 0x19E40,
+        'timer_mgr': 0x611E0, 'session_head': 0x611D0,
+        'dispatcher': 0x17240, 'sendnotif': 0x151C0, 'build_request': 0x1CC20,
         'pool_start': 0x400A8, 'pool_end': 0x600A4, 'n_align': 0x04000, 'n_range': (0x800000000, 0x840000000),
         'got_memset': 0x3C8D0, 'got_close': 0x3C8D8,
         'plt_memcpy': 0x2CF80, 'plt_socketex': 0x2CFE0, 'plt_bind': 0x2CFF0, 'plt_listen': 0x2D000, 'plt_accept': 0x2D010,
@@ -23,8 +35,8 @@ SCENET = {
     },
     '2.20': {
         'buf_recv': 0x45170, 'buf_hdr': 0x45148, 'data_start': 0x45160,
-        'timer_mgr': 0x610B0, 'session_head': 0x610A0,
-        'dispatcher': 0x17240, 'sendnotif': 0x151C0, 'build_request': 0x19E40,
+        'timer_mgr': 0x611E0, 'session_head': 0x611D0,
+        'dispatcher': 0x17240, 'sendnotif': 0x151C0, 'build_request': 0x1CC20,
         'pool_start': 0x400A8, 'pool_end': 0x600A4, 'n_align': 0x04000, 'n_range': (0x800000000, 0x840000000),
         'got_memset': 0x3C8D0, 'got_close': 0x3C8D8,
         'plt_memcpy': 0x2CF80, 'plt_socketex': 0x2CFE0, 'plt_bind': 0x2CFF0, 'plt_listen': 0x2D000, 'plt_accept': 0x2D010,
@@ -34,8 +46,8 @@ SCENET = {
     },
     '2.25': {
         'buf_recv': 0x45170, 'buf_hdr': 0x45148, 'data_start': 0x45160,
-        'timer_mgr': 0x610B0, 'session_head': 0x610A0,
-        'dispatcher': 0x17240, 'sendnotif': 0x151C0, 'build_request': 0x19E40,
+        'timer_mgr': 0x611E0, 'session_head': 0x611D0,
+        'dispatcher': 0x17240, 'sendnotif': 0x151C0, 'build_request': 0x1CC20,
         'pool_start': 0x400A8, 'pool_end': 0x600A4, 'n_align': 0x04000, 'n_range': (0x800000000, 0x840000000),
         'got_memset': 0x3C8D0, 'got_close': 0x3C8D8,
         'plt_memcpy': 0x2CF80, 'plt_socketex': 0x2CFE0, 'plt_bind': 0x2CFF0, 'plt_listen': 0x2D000, 'plt_accept': 0x2D010,
@@ -45,8 +57,8 @@ SCENET = {
     },
     '2.26': {
         'buf_recv': 0x45170, 'buf_hdr': 0x45148, 'data_start': 0x45160,
-        'timer_mgr': 0x610B0, 'session_head': 0x610A0,
-        'dispatcher': 0x17240, 'sendnotif': 0x151C0, 'build_request': 0x19E40,
+        'timer_mgr': 0x611E0, 'session_head': 0x611D0,
+        'dispatcher': 0x17240, 'sendnotif': 0x151C0, 'build_request': 0x1CC20,
         'pool_start': 0x400A8, 'pool_end': 0x600A4, 'n_align': 0x04000, 'n_range': (0x800000000, 0x840000000),
         'got_memset': 0x3C8D0, 'got_close': 0x3C8D8,
         'plt_memcpy': 0x2CF80, 'plt_socketex': 0x2CFE0, 'plt_bind': 0x2CFF0, 'plt_listen': 0x2D000, 'plt_accept': 0x2D010,
@@ -56,8 +68,8 @@ SCENET = {
     },
     '2.30': {
         'buf_recv': 0x45170, 'buf_hdr': 0x45148, 'data_start': 0x45160,
-        'timer_mgr': 0x610B0, 'session_head': 0x610A0,
-        'dispatcher': 0x17240, 'sendnotif': 0x151C0, 'build_request': 0x19E40,
+        'timer_mgr': 0x611E0, 'session_head': 0x611D0,
+        'dispatcher': 0x17240, 'sendnotif': 0x151C0, 'build_request': 0x1CC20,
         'pool_start': 0x400A8, 'pool_end': 0x600A4, 'n_align': 0x04000, 'n_range': (0x800000000, 0x840000000),
         'got_memset': 0x3C8D0, 'got_close': 0x3C8D8,
         'plt_memcpy': 0x2CF80, 'plt_socketex': 0x2CFE0, 'plt_bind': 0x2CFF0, 'plt_listen': 0x2D000, 'plt_accept': 0x2D010,
@@ -67,8 +79,8 @@ SCENET = {
     },
     '2.50': {
         'buf_recv': 0x45170, 'buf_hdr': 0x45148, 'data_start': 0x45160,
-        'timer_mgr': 0x610B0, 'session_head': 0x610A0,
-        'dispatcher': 0x17240, 'sendnotif': 0x151C0, 'build_request': 0x19E40,
+        'timer_mgr': 0x611E0, 'session_head': 0x611D0,
+        'dispatcher': 0x17240, 'sendnotif': 0x151C0, 'build_request': 0x1CC20,
         'pool_start': 0x400A8, 'pool_end': 0x600A4, 'n_align': 0x04000, 'n_range': (0x800000000, 0x840000000),
         'got_memset': 0x3C8D0, 'got_close': 0x3C8D8,
         'plt_memcpy': 0x2CF80, 'plt_socketex': 0x2CFE0, 'plt_bind': 0x2CFF0, 'plt_listen': 0x2D000, 'plt_accept': 0x2D010,
@@ -633,9 +645,27 @@ SCENET = {
         'pool_start': 0x440A8, 'pool_end': 0x640A4, 'n_align': 0x04000, 'n_range': (0x800000000, 0x840000000),
         'got_memset': 0x40700, 'got_close': 0x40708,
         'plt_memcpy': 0x31480, 'plt_socketex': 0x314E0, 'plt_bind': 0x314F0, 'plt_listen': 0x31500, 'plt_accept': 0x31510,
-        'plt_read': 0x31640, 'plt_usleep': 0x31700,
+        'plt_ioctl': 0x315C0, 'plt_read': 0x31640, 'plt_usleep': 0x31700,
+        'plt_pthread_create': 0x316B0, 'plt_pthread_join': 0x316F0, 'plt_pthread_mutex_unlock': 0x31780,
+        'signal_eventloop': 0x20540, 'thread_exit': 0x01BA0, 'sync_signal': 0x01DD0, 'sync_obj_ptr': 0x40018,
+    },
+    '14.40': {
+        'buf_recv': 0x49288, 'buf_hdr': 0x49260, 'data_start': 0x49278,
+        'timer_mgr': 0x65228, 'session_head': 0x65218,
+        'dispatcher': 0x19090, 'sendnotif': 0x17020, 'build_request': 0x1E8E0,
+        'pool_start': 0x440A8, 'pool_end': 0x640A4, 'n_align': 0x04000, 'n_range': (0x800000000, 0x840000000),
+        'got_memset': 0x40700, 'got_close': 0x40708,
+        'plt_memcpy': 0x31500, 'plt_socketex': 0x31560, 'plt_bind': 0x31570, 'plt_listen': 0x31580, 'plt_accept': 0x31590,
+        'plt_ioctl': 0x31640, 'plt_read': 0x316C0, 'plt_usleep': 0x31780,
+        'plt_pthread_create': 0x31730, 'plt_pthread_join': 0x31770, 'plt_pthread_mutex_unlock': 0x31800,
+        'signal_eventloop': 0x205C0, 'thread_exit': 0x01BA0, 'sync_signal': 0x01DD0, 'sync_obj_ptr': 0x40018,
     },
 }
+
+# 已修补 IA_NA 越界读取（交互 1 的 ASLR 泄漏不可用）的固件：仅可做漏洞检测，
+# 完整利用链无法在该固件上完成。14.40 为 2026-12 实测确认。
+LEAK_PATCHED = frozenset({'14.40'})
+
 # ═══════════════════════════════════════════════════════════════════
 # libSceLibcInternal — ROP gadgets
 # ═══════════════════════════════════════════════════════════════════
@@ -975,6 +1005,18 @@ LC_GADGETS = {
         'pivot': 0x39B42, 'store': 0x18267, 'load_rdi': 0x360F0, 'ret': 0x33CA3,
         'pop_rbx_r14': 0x3B107, 'add_rax_rdi': 0x409F8, 'call_rax': 0x00051, 'jmp_rax': 0x00092,
         'memset_entry': 0x14700,
+    },
+    '14.00': {
+        'pop_rdi': 0x33DE2, 'pop_rsi': 0x3B0D9, 'pop_rdx': 0x5AC63, 'pop_rax': 0x465DE, 'pop_rcx': 0x46B03,
+        'pivot': 0x39B02, 'store': 0x183C7, 'load_rdi': 0x361F0, 'ret': 0x000C7,
+        'pop_rbx_r14': 0x3B0D7, 'add_rax_rdi': 0x408F8, 'call_rax': 0x00051, 'jmp_rax': 0x00092,
+        'memset_entry': 0x14810,
+    },
+    '14.40': {
+        'pop_rdi': 0x33DE2, 'pop_rsi': 0x3B0D9, 'pop_rdx': 0x5AC63, 'pop_rax': 0x465DE, 'pop_rcx': 0x46B03,
+        'pivot': 0x39B02, 'store': 0x183C7, 'load_rdi': 0x361F0, 'ret': 0x000C7,
+        'pop_rbx_r14': 0x3B0D7, 'add_rax_rdi': 0x408F8, 'call_rax': 0x00051, 'jmp_rax': 0x00092,
+        'memset_entry': 0x14810,
     },
 }
 # ═══════════════════════════════════════════════════════════════════
@@ -1427,67 +1469,85 @@ LK_WRAPPERS = {
         'sysctlbyname': 0x12260, '__sysctl': 0x01170, 'jitshm_create': 0x02370,         'close_entry': 0x00490,
         'pop_rbx_r14': 0x2F3DF, 'mov_r8_rbx_call_r14': 0x2BEBE, 'clean_syscall': 0x003D7, 'kernel_dlsym': 0x36900,
     },
+    '14.00': {
+        'read': 0x00440, 'write': 0x00460, 'close': 0x004A0, 'getpid': 0x005C0,
+        'recvfrom': 0x006E0, 'socket': 0x00BE0, 'connect': 0x00C00, 'setsockopt': 0x00CC0, 'socketpair': 0x00F40,
+        'sysctl': 0x01180, 'mmap': 0x01FC0, 'pipe2': 0x03500,
+        'aio_submit_cmd': 0x032C0, 'aio_multi_wait': 0x03200, 'aio_multi_poll': 0x03220, 'aio_multi_cancel': 0x03260,
+        'aio_submit_read': 0x17540, 'sysctlbyname': 0x121A0, '__sysctl': 0x01180,
+        'jitshm_create': 0x19590, 'close_entry': 0x004A0,
+        'pop_rbx_r14': 0x357B9, 'mov_r8_rbx_call_r14': 0x2BDBE, 'clean_syscall': 0x003E7, 'kernel_dlsym': 0x36790,
+    },
+    '14.40': {
+        'read': 0x00440, 'write': 0x00460, 'close': 0x004A0, 'getpid': 0x005C0,
+        'recvfrom': 0x006E0, 'socket': 0x00BE0, 'connect': 0x00C00, 'setsockopt': 0x00CC0, 'socketpair': 0x00F40,
+        'sysctl': 0x01180, 'mmap': 0x01FC0, 'pipe2': 0x03500,
+        'aio_submit_cmd': 0x032C0, 'aio_multi_wait': 0x03200, 'aio_multi_poll': 0x03220, 'aio_multi_cancel': 0x03260,
+        'aio_submit_read': 0x17540, 'sysctlbyname': 0x121A0, '__sysctl': 0x01180,
+        'jitshm_create': 0x19590, 'close_entry': 0x004A0,
+        'pop_rbx_r14': 0x357B9, 'mov_r8_rbx_call_r14': 0x2BDBE, 'clean_syscall': 0x003E7, 'kernel_dlsym': 0x36790,
+    },
 }
 # ═══════════════════════════════════════════════════════════════════
 # Kernel — KASLR leak + allproc walk
 # ═══════════════════════════════════════════════════════════════════
 KERNEL = {
-    '2.00':  {'rtmsg2_ret': 0x9cc812, 'cpus': 0x34be3d0, 'ntpadj': 0x1c16a88, 'allproc': 0x31383a8},
-    '2.20':  {'rtmsg2_ret': 0x9cccd2, 'cpus': 0x34be4d0, 'ntpadj': 0x1c16ae8, 'allproc': 0x3138488},
-    '2.25':  {'rtmsg2_ret': 0x9ccd82, 'cpus': 0x34be4d0, 'ntpadj': 0x1c16ae8, 'allproc': 0x3138488},
-    '2.26':  {'rtmsg2_ret': 0x9ccdb2, 'cpus': 0x34be4d0, 'ntpadj': 0x1c16ae8, 'allproc': 0x3138488},
-    '2.30':  {'rtmsg2_ret': 0x9cd082, 'cpus': 0x34be650, 'ntpadj': 0x1c16ae8, 'allproc': 0x3138628},
-    '2.50':  {'rtmsg2_ret': 0x9cd322, 'cpus': 0x34be690, 'ntpadj': 0x1c16ae8, 'allproc': 0x3138648},
-    '3.00':  {'rtmsg2_ret': 0xa1ab8a, 'cpus': 0x256d710, 'ntpadj': 0x186e9f8, 'allproc': 0x333dc58},
-    '3.10':  {'rtmsg2_ret': 0xa1abca, 'cpus': 0x256d710, 'ntpadj': 0x186e9f8, 'allproc': 0x333dc58},
-    '3.20':  {'rtmsg2_ret': 0xa1b08a, 'cpus': 0x256d710, 'ntpadj': 0x186e9f8, 'allproc': 0x333dc58},
-    '3.21':  {'rtmsg2_ret': 0xa1b08a, 'cpus': 0x256d710, 'ntpadj': 0x186e9f8, 'allproc': 0x333dc58},
-    '4.00':  {'rtmsg2_ret': 0xa48c47, 'cpus': 0x260fd50, 'ntpadj': 0x190f758, 'allproc': 0x33edcb8},
-    '4.02':  {'rtmsg2_ret': 0xa48c97, 'cpus': 0x260fd50, 'ntpadj': 0x190f758, 'allproc': 0x33edcb8},
-    '4.03':  {'rtmsg2_ret': 0xa48d27, 'cpus': 0x260fd50, 'ntpadj': 0x190f758, 'allproc': 0x33edcb8},
-    '4.50':  {'rtmsg2_ret': 0xa48ed7, 'cpus': 0x260fd50, 'ntpadj': 0x190f758, 'allproc': 0x33edcb8},
-    '4.51':  {'rtmsg2_ret': 0xa49307, 'cpus': 0x260fd50, 'ntpadj': 0x190f758, 'allproc': 0x33edcb8},
-    '5.00':  {'rtmsg2_ret': 0xa7884f, 'cpus': 0x273c6e0, 'ntpadj': 0x1a3efb8, 'allproc': 0x355dd00},
-    '5.02':  {'rtmsg2_ret': 0xa7884f, 'cpus': 0x273c6e0, 'ntpadj': 0x1a3efb8, 'allproc': 0x355dd00},
-    '5.10':  {'rtmsg2_ret': 0xa78a9f, 'cpus': 0x273c6e0, 'ntpadj': 0x1a3efb8, 'allproc': 0x355dd00},
-    '5.50':  {'rtmsg2_ret': 0xa7988f, 'cpus': 0x273c820, 'ntpadj': 0x1a3efb8, 'allproc': 0x355dd00},
-    '6.00':  {'rtmsg2_ret': 0xa9e7a0, 'cpus': 0x277e4c0, 'ntpadj': 0x1a7f478, 'allproc': 0x34c9d20},
-    '6.02':  {'rtmsg2_ret': 0xa9e780, 'cpus': 0x277e4c0, 'ntpadj': 0x1a7f478, 'allproc': 0x34c9d20},
-    '6.50':  {'rtmsg2_ret': 0xa9eef0, 'cpus': 0x277e4c0, 'ntpadj': 0x1a7f478, 'allproc': 0x34c9d20},
-    '7.00':  {'rtmsg2_ret': 0xa83731, 'cpus': 0x27706c0, 'ntpadj': 0x1a6fe18, 'allproc': 0x34a9d50},
-    '7.01':  {'rtmsg2_ret': 0xa83731, 'cpus': 0x27706c0, 'ntpadj': 0x1a6fe18, 'allproc': 0x34a9d50},
-    '7.20':  {'rtmsg2_ret': 0xa83b81, 'cpus': 0x2770780, 'ntpadj': 0x1a6fed8, 'allproc': 0x34a9d50},
-    '7.40':  {'rtmsg2_ret': 0xa83b81, 'cpus': 0x2770780, 'ntpadj': 0x1a6fed8, 'allproc': 0x34a9d50},
-    '7.60':  {'rtmsg2_ret': 0xa84191, 'cpus': 0x2770800, 'ntpadj': 0x1a6fed8, 'allproc': 0x34a9d50},
-    '7.61':  {'rtmsg2_ret': 0xa84191, 'cpus': 0x2770800, 'ntpadj': 0x1a6fed8, 'allproc': 0x34a9d50},
-    '8.00':  {'rtmsg2_ret': 0xa9cac5, 'cpus': 0x27914e0, 'ntpadj': 0x1a8ff48, 'allproc': 0x34e5d50},
-    '8.20':  {'rtmsg2_ret': 0xa9dec5, 'cpus': 0x27913a0, 'ntpadj': 0x1a8ff48, 'allproc': 0x34e5d50},
-    '8.40':  {'rtmsg2_ret': 0xa9e155, 'cpus': 0x27913a0, 'ntpadj': 0x1a8ff48, 'allproc': 0x34e5d50},
-    '8.60':  {'rtmsg2_ret': 0xa9e3d5, 'cpus': 0x27913a0, 'ntpadj': 0x1a8ff48, 'allproc': 0x34e5d50},
-    '9.00':  {'rtmsg2_ret': 0xac1451, 'cpus': 0x2787ab0, 'ntpadj': 0x1a588e8, 'allproc': 0x33f5d50},
-    '9.20':  {'rtmsg2_ret': 0xac1471, 'cpus': 0x2787ab0, 'ntpadj': 0x1a588e8, 'allproc': 0x33f5d50},
-    '9.40':  {'rtmsg2_ret': 0xac19e1, 'cpus': 0x2787ab0, 'ntpadj': 0x1a588e8, 'allproc': 0x33f5d50},
-    '9.60':  {'rtmsg2_ret': 0xac1bc1, 'cpus': 0x2787ab0, 'ntpadj': 0x1a588e8, 'allproc': 0x33f5d50},
-    '10.00': {'rtmsg2_ret': 0xadf87f, 'cpus': 0x27a8130, 'ntpadj': 0x1a78978, 'allproc': 0x3425d70},
-    '10.01': {'rtmsg2_ret': 0xadf87f, 'cpus': 0x27a8130, 'ntpadj': 0x1a78978, 'allproc': 0x3425d70},
-    '10.20': {'rtmsg2_ret': 0xadfa9f, 'cpus': 0x27a8130, 'ntpadj': 0x1a78978, 'allproc': 0x3425d70},
-    '10.40': {'rtmsg2_ret': 0xadfa9f, 'cpus': 0x27a8130, 'ntpadj': 0x1a78978, 'allproc': 0x3425d70},
-    '10.60': {'rtmsg2_ret': 0xadfa7f, 'cpus': 0x27a8130, 'ntpadj': 0x1a78978, 'allproc': 0x3425d70},
-    '11.00': {'rtmsg2_ret': 0xb52b61, 'cpus': 0x2929e50, 'ntpadj': 0x1af9f18, 'allproc': 0x35a5d70},
-    '11.20': {'rtmsg2_ret': 0xb52b61, 'cpus': 0x2929e50, 'ntpadj': 0x1af9f18, 'allproc': 0x35a5d70},
-    '11.40': {'rtmsg2_ret': 0xb53751, 'cpus': 0x2929e90, 'ntpadj': 0x1af9f38, 'allproc': 0x35a5d70},
-    '11.60': {'rtmsg2_ret': 0xb53301, 'cpus': 0x2929ed0, 'ntpadj': 0x1af9f38, 'allproc': 0x35a5d70},
-    '12.00': {'rtmsg2_ret': 0xb6ec71, 'cpus': 0x294b400, 'ntpadj': 0x1b1ab78, 'allproc': 0x35d5e00},
-    '12.02': {'rtmsg2_ret': 0xb6ec71, 'cpus': 0x294b400, 'ntpadj': 0x1b1ab78, 'allproc': 0x35d5e00},
-    '12.20': {'rtmsg2_ret': 0xb6eaf1, 'cpus': 0x294b400, 'ntpadj': 0x1b1ab78, 'allproc': 0x35d5e00},
-    '12.40': {'rtmsg2_ret': 0xb6eaf1, 'cpus': 0x294b400, 'ntpadj': 0x1b1ab78, 'allproc': 0x35d5e00},
-    '12.60': {'rtmsg2_ret': 0xb6eb51, 'cpus': 0x294b400, 'ntpadj': 0x1b1ab78, 'allproc': 0x35d5e00},
-    '12.70': {'rtmsg2_ret': 0xb6eb51, 'cpus': 0x294b400, 'ntpadj': 0x1b1ab78, 'allproc': 0x35d5e00},
-    '13.00': {'rtmsg2_ret': 0xad8582, 'cpus': 0x28bec80, 'ntpadj': 0x1a8ba78, 'allproc': 0x3575e00},
-    '13.20': {'rtmsg2_ret': 0xad8790, 'cpus': 0x28bec80, 'ntpadj': 0x1a8ba78, 'allproc': 0x3575e00},
-    '13.40': {'rtmsg2_ret': 0xad8aa0, 'cpus': 0x28bee80, 'ntpadj': 0x1a8bab8, 'allproc': 0x3579e80},
-    '13.42': {'rtmsg2_ret': 0xad8aa0, 'cpus': 0x28bee80, 'ntpadj': 0x1a8bab8, 'allproc': 0x3579e80},
-    '13.60': {'rtmsg2_ret': 0xae2da0, 'cpus': 0x28cef60, 'ntpadj': 0x1a9bab8, 'allproc': 0x3589e80},
+    '2.00':  {'rtmsg2_ret': 0x9cd053, 'cpus': 0x34be3d0, 'ntpadj': 0x1c16a88, 'allproc': 0x31383a8, 'kdata_delta': 0x1b80000},
+    '2.20':  {'rtmsg2_ret': 0x9cd513, 'cpus': 0x34be4d0, 'ntpadj': 0x1c16ae8, 'allproc': 0x3138488, 'kdata_delta': 0x1b80000},
+    '2.25':  {'rtmsg2_ret': 0x9cd5c3, 'cpus': 0x34be4d0, 'ntpadj': 0x1c16ae8, 'allproc': 0x3138488, 'kdata_delta': 0x1b80000},
+    '2.26':  {'rtmsg2_ret': 0x9cd5f3, 'cpus': 0x34be4d0, 'ntpadj': 0x1c16ae8, 'allproc': 0x3138488, 'kdata_delta': 0x1b80000},
+    '2.30':  {'rtmsg2_ret': 0x9cd8c3, 'cpus': 0x34be650, 'ntpadj': 0x1c16ae8, 'allproc': 0x3138628, 'kdata_delta': 0x1b80000},
+    '2.50':  {'rtmsg2_ret': 0x9cdb63, 'cpus': 0x34be690, 'ntpadj': 0x1c16ae8, 'allproc': 0x3138648, 'kdata_delta': 0x1b80000},
+    '3.00':  {'rtmsg2_ret': 0xa1ab8a, 'cpus': 0x256d710, 'ntpadj': 0x186e9f8, 'allproc': 0x333dc58, 'kdata_delta': 0xbd0000},
+    '3.10':  {'rtmsg2_ret': 0xa1abca, 'cpus': 0x256d710, 'ntpadj': 0x186e9f8, 'allproc': 0x333dc58, 'kdata_delta': 0xbd0000},
+    '3.20':  {'rtmsg2_ret': 0xa1b08a, 'cpus': 0x256d710, 'ntpadj': 0x186e9f8, 'allproc': 0x333dc58, 'kdata_delta': 0xbd0000},
+    '3.21':  {'rtmsg2_ret': 0xa1b08a, 'cpus': 0x256d710, 'ntpadj': 0x186e9f8, 'allproc': 0x333dc58, 'kdata_delta': 0xbd0000},
+    '4.00':  {'rtmsg2_ret': 0xa48c47, 'cpus': 0x260fd50, 'ntpadj': 0x190f758, 'allproc': 0x33edcb8, 'kdata_delta': 0xc00000},
+    '4.02':  {'rtmsg2_ret': 0xa48c97, 'cpus': 0x260fd50, 'ntpadj': 0x190f758, 'allproc': 0x33edcb8, 'kdata_delta': 0xc00000},
+    '4.03':  {'rtmsg2_ret': 0xa48d27, 'cpus': 0x260fd50, 'ntpadj': 0x190f758, 'allproc': 0x33edcb8, 'kdata_delta': 0xc00000},
+    '4.50':  {'rtmsg2_ret': 0xa48ed7, 'cpus': 0x260fd50, 'ntpadj': 0x190f758, 'allproc': 0x33edcb8, 'kdata_delta': 0xc00000},
+    '4.51':  {'rtmsg2_ret': 0xa49307, 'cpus': 0x260fd50, 'ntpadj': 0x190f758, 'allproc': 0x33edcb8, 'kdata_delta': 0xc00000},
+    '5.00':  {'rtmsg2_ret': 0xa7884f, 'cpus': 0x273c6e0, 'ntpadj': 0x1a3efb8, 'allproc': 0x355dd00, 'kdata_delta': 0xc40000},
+    '5.02':  {'rtmsg2_ret': 0xa7884f, 'cpus': 0x273c6e0, 'ntpadj': 0x1a3efb8, 'allproc': 0x355dd00, 'kdata_delta': 0xc40000},
+    '5.10':  {'rtmsg2_ret': 0xa78a9f, 'cpus': 0x273c6e0, 'ntpadj': 0x1a3efb8, 'allproc': 0x355dd00, 'kdata_delta': 0xc40000},
+    '5.50':  {'rtmsg2_ret': 0xa7988f, 'cpus': 0x273c820, 'ntpadj': 0x1a3efb8, 'allproc': 0x355dd00, 'kdata_delta': 0xc40000},
+    '6.00':  {'rtmsg2_ret': 0xa9e7a0, 'cpus': 0x277e4c0, 'ntpadj': 0x1a7f478, 'allproc': 0x34c9d20, 'kdata_delta': 0xc60000},
+    '6.02':  {'rtmsg2_ret': 0xa9e780, 'cpus': 0x277e4c0, 'ntpadj': 0x1a7f478, 'allproc': 0x34c9d20, 'kdata_delta': 0xc60000},
+    '6.50':  {'rtmsg2_ret': 0xa9eef0, 'cpus': 0x277e4c0, 'ntpadj': 0x1a7f478, 'allproc': 0x34c9d20, 'kdata_delta': 0xc60000},
+    '7.00':  {'rtmsg2_ret': 0xa83731, 'cpus': 0x27706c0, 'ntpadj': 0x1a6fe18, 'allproc': 0x34a9d50, 'kdata_delta': 0xc50000},
+    '7.01':  {'rtmsg2_ret': 0xa83731, 'cpus': 0x27706c0, 'ntpadj': 0x1a6fe18, 'allproc': 0x34a9d50, 'kdata_delta': 0xc50000},
+    '7.20':  {'rtmsg2_ret': 0xa83b81, 'cpus': 0x2770780, 'ntpadj': 0x1a6fed8, 'allproc': 0x34a9d50, 'kdata_delta': 0xc50000},
+    '7.40':  {'rtmsg2_ret': 0xa83b81, 'cpus': 0x2770780, 'ntpadj': 0x1a6fed8, 'allproc': 0x34a9d50, 'kdata_delta': 0xc50000},
+    '7.60':  {'rtmsg2_ret': 0xa84191, 'cpus': 0x2770800, 'ntpadj': 0x1a6fed8, 'allproc': 0x34a9d50, 'kdata_delta': 0xc50000},
+    '7.61':  {'rtmsg2_ret': 0xa84191, 'cpus': 0x2770800, 'ntpadj': 0x1a6fed8, 'allproc': 0x34a9d50, 'kdata_delta': 0xc50000},
+    '8.00':  {'rtmsg2_ret': 0xa9cac5, 'cpus': 0x27914e0, 'ntpadj': 0x1a8ff48, 'allproc': 0x34e5d50, 'kdata_delta': 0xc70000},
+    '8.20':  {'rtmsg2_ret': 0xa9dec5, 'cpus': 0x27913a0, 'ntpadj': 0x1a8ff48, 'allproc': 0x34e5d50, 'kdata_delta': 0xc70000},
+    '8.40':  {'rtmsg2_ret': 0xa9e155, 'cpus': 0x27913a0, 'ntpadj': 0x1a8ff48, 'allproc': 0x34e5d50, 'kdata_delta': 0xc70000},
+    '8.60':  {'rtmsg2_ret': 0xa9e3d5, 'cpus': 0x27913a0, 'ntpadj': 0x1a8ff48, 'allproc': 0x34e5d50, 'kdata_delta': 0xc70000},
+    '9.00':  {'rtmsg2_ret': 0xac1451, 'cpus': 0x2787ab0, 'ntpadj': 0x1a588e8, 'allproc': 0x33f5d50, 'kdata_delta': 0xca0000},
+    '9.20':  {'rtmsg2_ret': 0xac1471, 'cpus': 0x2787ab0, 'ntpadj': 0x1a588e8, 'allproc': 0x33f5d50, 'kdata_delta': 0xca0000},
+    '9.40':  {'rtmsg2_ret': 0xac19e1, 'cpus': 0x2787ab0, 'ntpadj': 0x1a588e8, 'allproc': 0x33f5d50, 'kdata_delta': 0xca0000},
+    '9.60':  {'rtmsg2_ret': 0xac1bc1, 'cpus': 0x2787ab0, 'ntpadj': 0x1a588e8, 'allproc': 0x33f5d50, 'kdata_delta': 0xca0000},
+    '10.00': {'rtmsg2_ret': 0xadf87f, 'cpus': 0x27a8130, 'ntpadj': 0x1a78978, 'allproc': 0x3425d70, 'kdata_delta': 0xcc0000},
+    '10.01': {'rtmsg2_ret': 0xadf87f, 'cpus': 0x27a8130, 'ntpadj': 0x1a78978, 'allproc': 0x3425d70, 'kdata_delta': 0xcc0000},
+    '10.20': {'rtmsg2_ret': 0xadfa9f, 'cpus': 0x27a8130, 'ntpadj': 0x1a78978, 'allproc': 0x3425d70, 'kdata_delta': 0xcc0000},
+    '10.40': {'rtmsg2_ret': 0xadfa9f, 'cpus': 0x27a8130, 'ntpadj': 0x1a78978, 'allproc': 0x3425d70, 'kdata_delta': 0xcc0000},
+    '10.60': {'rtmsg2_ret': 0xadfa7f, 'cpus': 0x27a8130, 'ntpadj': 0x1a78978, 'allproc': 0x3425d70, 'kdata_delta': 0xcc0000},
+    '11.00': {'rtmsg2_ret': 0xb52b61, 'cpus': 0x2929e50, 'ntpadj': 0x1af9f18, 'allproc': 0x35a5d70, 'kdata_delta': 0xd30000},
+    '11.20': {'rtmsg2_ret': 0xb52b61, 'cpus': 0x2929e50, 'ntpadj': 0x1af9f18, 'allproc': 0x35a5d70, 'kdata_delta': 0xd30000},
+    '11.40': {'rtmsg2_ret': 0xb53751, 'cpus': 0x2929e90, 'ntpadj': 0x1af9f38, 'allproc': 0x35a5d70, 'kdata_delta': 0xd30000},
+    '11.60': {'rtmsg2_ret': 0xb53301, 'cpus': 0x2929ed0, 'ntpadj': 0x1af9f38, 'allproc': 0x35a5d70, 'kdata_delta': 0xd30000},
+    '12.00': {'rtmsg2_ret': 0xb6ec71, 'cpus': 0x294b400, 'ntpadj': 0x1b1ab78, 'allproc': 0x35d5e00, 'kdata_delta': 0xd50000},
+    '12.02': {'rtmsg2_ret': 0xb6ec71, 'cpus': 0x294b400, 'ntpadj': 0x1b1ab78, 'allproc': 0x35d5e00, 'kdata_delta': 0xd50000},
+    '12.20': {'rtmsg2_ret': 0xb6eaf1, 'cpus': 0x294b400, 'ntpadj': 0x1b1ab78, 'allproc': 0x35d5e00, 'kdata_delta': 0xd50000},
+    '12.40': {'rtmsg2_ret': 0xb6eaf1, 'cpus': 0x294b400, 'ntpadj': 0x1b1ab78, 'allproc': 0x35d5e00, 'kdata_delta': 0xd50000},
+    '12.60': {'rtmsg2_ret': 0xb6eb51, 'cpus': 0x294b400, 'ntpadj': 0x1b1ab78, 'allproc': 0x35d5e00, 'kdata_delta': 0xd50000},
+    '12.70': {'rtmsg2_ret': 0xb6eb51, 'cpus': 0x294b400, 'ntpadj': 0x1b1ab78, 'allproc': 0x35d5e00, 'kdata_delta': 0xd50000},
+    '13.00': {'rtmsg2_ret': 0xad8582, 'cpus': 0x28bec80, 'ntpadj': 0x1a8ba78, 'allproc': 0x3575e00, 'kdata_delta': 0xcb0000},
+    '13.20': {'rtmsg2_ret': 0xad8790, 'cpus': 0x28bec80, 'ntpadj': 0x1a8ba78, 'allproc': 0x3575e00, 'kdata_delta': 0xcb0000},
+    '13.40': {'rtmsg2_ret': 0xad8aa0, 'cpus': 0x28bee80, 'ntpadj': 0x1a8bab8, 'allproc': 0x3579e80, 'kdata_delta': 0xcb0000},
+    '13.42': {'rtmsg2_ret': 0xad8aa0, 'cpus': 0x28bee80, 'ntpadj': 0x1a8bab8, 'allproc': 0x3579e80, 'kdata_delta': 0xcb0000},
+    '13.60': {'rtmsg2_ret': 0xae2da0, 'cpus': 0x28cef60, 'ntpadj': 0x1a9bab8, 'allproc': 0x3589e80, 'kdata_delta': 0xcc0000},
 }
 def get_fw(table, version):
     """Look up firmware version in an offset table, or fail with available versions."""
@@ -1495,3 +1555,17 @@ def get_fw(table, version):
         return table[version]
     available = ', '.join(sorted(table.keys(), key=lambda v: [int(x) for x in v.split('.')]))
     raise ValueError(f'No offsets for firmware {version}. Available: {available}')
+
+class Firmware:
+    """All offset tables for a single firmware version."""
+    __slots__ = ('version', 'lc', 'lk', 'sn', 'kernel')
+
+    def __init__(self, version):
+        self.version = version
+        self.lc = get_fw(LC_GADGETS, version)
+        self.lk = get_fw(LK_WRAPPERS, version)
+        self.sn = get_fw(SCENET, version)
+        self.kernel = KERNEL.get(version, {})
+
+    def __repr__(self):
+        return f'Firmware({self.version!r})'
