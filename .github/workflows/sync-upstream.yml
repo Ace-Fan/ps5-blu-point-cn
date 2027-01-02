@@ -1,0 +1,162 @@
+name: Sync upstream (Gl0ttis/ps5-blu-point)
+
+on:
+  schedule:
+    # 每 6 小时一次（UTC 的 03:17 / 09:17 / 15:17 / 21:17，即北京时间 11:17 / 17:17 / 23:17 / 05:17）
+    - cron: '17 */6 * * *'
+  # 支持在 Actions 页面手动运行；dry_run=true 时只检测合并冲突，不推送、不建 Issue
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: '仅演练：检查合并结果但不推送、不创建 Issue'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: sync-upstream
+  cancel-in-progress: false
+
+env:
+  UPSTREAM_REPO: Gl0ttis/ps5-blu-point
+  UPSTREAM_BRANCH: main
+  # 需要同步的目标分支（空格分隔）
+  TARGET_BRANCHES: main pure-upstream
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: true
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Merge upstream into target branches
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run || 'false' }}
+        run: |
+          set -u
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git remote add upstream "https://github.com/${UPSTREAM_REPO}.git" 2>/dev/null || \
+            git remote set-url upstream "https://github.com/${UPSTREAM_REPO}.git"
+          git fetch --no-tags upstream "${UPSTREAM_BRANCH}"
+          UP="upstream/${UPSTREAM_BRANCH}"
+          UP_SHORT="$(git rev-parse --short=8 "$UP")"
+          echo "上游最新提交: ${UPSTREAM_REPO}@${UP_SHORT}"
+
+          PUSHED=""
+          SKIPPED=""
+          CONFLICTS=""
+          FAILED=""
+
+          for BR in ${TARGET_BRANCHES}; do
+            echo "::group::分支 ${BR}"
+            if ! git fetch origin "${BR}"; then
+              FAILED="${FAILED}- \`${BR}\`: 无法获取远端分支\n"
+              echo "::endgroup::"
+              continue
+            fi
+            git checkout -B "${BR}" "origin/${BR}"
+
+            if git merge-base --is-ancestor "${UP}" HEAD; then
+              SKIPPED="${SKIPPED}- \`${BR}\`: 已包含上游 \`${UP_SHORT}\`，无需同步\n"
+              echo "${BR} 已包含上游，跳过"
+              echo "::endgroup::"
+              continue
+            fi
+
+            BEFORE="$(git rev-parse HEAD)"
+            if git merge --no-edit \
+                 -m "chore(sync): 合并上游 ${UPSTREAM_REPO}@${UP_SHORT}" "${UP}" >/dev/null 2>&1; then
+              AFTER="$(git rev-parse HEAD)"
+              if [ "${AFTER}" = "${BEFORE}" ]; then
+                SKIPPED="${SKIPPED}- \`${BR}\`: 合并后无变更\n"
+              elif [ "${DRY_RUN}" = "true" ]; then
+                SKIPPED="${SKIPPED}- \`${BR}\`: [演练] 可无冲突合并上游 \`${UP_SHORT}\`（未推送）\n"
+                echo "[DRY RUN] ${BR}: 可无冲突合并"
+              elif git push origin "HEAD:${BR}"; then
+                PUSHED="${PUSHED}- \`${BR}\`: 已同步上游 \`${UP_SHORT}\`（新提交 \`$(git rev-parse --short=8 HEAD)\`）\n"
+                echo "已推送 ${BR}"
+              else
+                FAILED="${FAILED}- \`${BR}\`: 合并成功但推送失败（请检查 Actions 写入权限）\n"
+              fi
+            else
+              FILES="$(git diff --name-only --diff-filter=U | head -40 | sed 's/^/    /')"
+              git merge --abort 2>/dev/null || true
+              CONFLICTS="${CONFLICTS}- \`${BR}\`: 与上游 \`${UP_SHORT}\` 合并冲突，已中止且未推送：\n\`\`\`\n${FILES}\n\`\`\`\n"
+              echo "::warning::${BR} 合并上游冲突，已中止"
+              echo "冲突文件："
+              printf '%s\n' "${FILES}"
+            fi
+            echo "::endgroup::"
+          done
+
+          {
+            echo "### 上游同步结果（${UPSTREAM_REPO}@${UP_SHORT}）"
+            echo
+            [ -n "${PUSHED}" ] && printf '%b' "${PUSHED}"
+            [ -n "${SKIPPED}" ] && printf '%b' "${SKIPPED}"
+            [ -n "${CONFLICTS}" ] && printf '%b' "${CONFLICTS}"
+            [ -n "${FAILED}" ] && printf '%b' "${FAILED}"
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+          if [ "${DRY_RUN}" = "true" ]; then
+            echo "演练模式：跳过 Issue 创建"
+            exit 0
+          fi
+          if [ -z "${CONFLICTS}${FAILED}" ]; then
+            echo "全部目标分支处理完成，无需创建 Issue"
+            exit 0
+          fi
+
+          TITLE="[自动同步] 上游 ${UPSTREAM_REPO} 合并冲突/失败（需手动处理）"
+          BODY="$(mktemp)"
+          {
+            echo "定时同步上游 \`${UPSTREAM_REPO}@${UP_SHORT}\` 时检测到问题。"
+            echo
+            echo "- 运行记录：${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+            echo "- 触发方式：${GITHUB_EVENT_NAME}"
+            echo
+            if [ -n "${CONFLICTS}" ]; then
+              echo "### ⚠️ 合并冲突"
+              printf '%b' "${CONFLICTS}"
+              echo
+            fi
+            if [ -n "${FAILED}" ]; then
+              echo "### ❌ 失败"
+              printf '%b' "${FAILED}"
+              echo
+            fi
+            if [ -n "${PUSHED}" ]; then
+              echo "### ✅ 已同步分支"
+              printf '%b' "${PUSHED}"
+              echo
+            fi
+            echo "### 手动处理方法"
+            echo
+            echo '```bash'
+            echo "git fetch https://github.com/${UPSTREAM_REPO}.git ${UPSTREAM_BRANCH}"
+            echo "git checkout <冲突分支>"
+            echo "git merge FETCH_HEAD"
+            echo "# 解决冲突并测试后："
+            echo "git add -A && git commit && git push github HEAD"
+            echo '```'
+          } > "${BODY}"
+          EXISTING="$(gh issue list --repo "${GITHUB_REPOSITORY}" --state open --limit 100 \
+            --json number,title --jq ".[] | select(.title == \"${TITLE}\") | .number" | head -1)"
+          if [ -n "${EXISTING}" ]; then
+            gh issue comment "${EXISTING}" --repo "${GITHUB_REPOSITORY}" --body-file "${BODY}"
+            echo "已追加评论到已有 Issue #${EXISTING}"
+          else
+            gh issue create --repo "${GITHUB_REPOSITORY}" --title "${TITLE}" --body-file "${BODY}"
+          fi
