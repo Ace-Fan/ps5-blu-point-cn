@@ -155,8 +155,14 @@ jobs:
           EXISTING="$(gh issue list --repo "${GITHUB_REPOSITORY}" --state open --limit 100 \
             --json number,title --jq ".[] | select(.title == \"${TITLE}\") | .number" | head -1)"
           if [ -n "${EXISTING}" ]; then
-            gh issue comment "${EXISTING}" --repo "${GITHUB_REPOSITORY}" --body-file "${BODY}"
-            echo "已追加评论到已有 Issue #${EXISTING}"
+            ALREADY="$(gh issue view "${EXISTING}" --repo "${GITHUB_REPOSITORY}" --json body,comments \
+              --jq '.body + "\n" + ([.comments[].body] | join("\n"))' | grep -c "${UP_SHORT}" || true)"
+            if [ "${ALREADY}" -gt 0 ]; then
+              echo "Issue #${EXISTING} 已记录上游 ${UP_SHORT} 的冲突，跳过重复评论"
+            else
+              gh issue comment "${EXISTING}" --repo "${GITHUB_REPOSITORY}" --body-file "${BODY}"
+              echo "已追加评论到已有 Issue #${EXISTING}"
+            fi
           else
             gh issue create --repo "${GITHUB_REPOSITORY}" --title "${TITLE}" --body-file "${BODY}"
           fi
